@@ -29,8 +29,10 @@ export function recipeCover(item: Recipe): { id: string; available: boolean } {
   const latestPhoto = [...(item.cookingRecords || [])]
     .sort((a, b) => b.createdAt - a.createdAt)[0]
     ?.attachments.find((attachment) => attachment.type.startsWith('image/'));
+  const cover =
+    latestPhoto || recordAttachments(item).find((file) => file.type.startsWith('image/'));
   return {
-    id: latestPhoto?.id || item.attachments?.[0]?.id || item.id,
-    available: !!latestPhoto || !!item.hasFile,
+    id: cover?.id || item.id,
+    available: !!cover,
   };
 }

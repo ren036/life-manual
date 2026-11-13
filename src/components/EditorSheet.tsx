@@ -102,7 +102,7 @@ export function EditorSheet({
                       ? draft.restored
                         ? '已恢复草稿，可继续填写'
                         : '草稿已保存在本机'
-                      : '可以先简单记录，以后再补充'}
+                      : ''}
             </Text>
             {draft.dirty && (
               <Button

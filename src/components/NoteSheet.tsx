@@ -198,14 +198,14 @@ function NoteEditor({ open, initialNote, onClose, onSave }: Props) {
       canSave={!!(content.trim() || audio || initialNote?.audio) && !mediaBusy}
       busy={saving || mediaBusy}
       error={error}
-      title={initialNote ? '编辑随记' : '记一下'}
+      title={initialNote ? '编辑随记' : '写随记'}
     >
       <Fieldset variant="unstyled" disabled={saving || !draft.ready}>
         <Stack gap="md">
           <Textarea
             label="想说的话"
-            placeholder="写下来，或者用下面的语音转文字…"
-            minRows={6}
+            placeholder="写点什么…"
+            minRows={4}
             autosize
             value={content}
             onChange={(event) => setContent(event.currentTarget.value)}
@@ -232,29 +232,23 @@ function NoteEditor({ open, initialNote, onClose, onSave }: Props) {
               {recording ? '结束录音' : '录一段语音'}
             </Button>
           </Group>
-          <Text size="xs" c="dimmed">
-            语音转文字的可用性取决于浏览器；录音和随记会保存在本机，并随备份一起导出。
-          </Text>
-          <details className="note-options">
-            <summary>标题与心情（选填）</summary>
-            <Stack gap="md" mt="md">
-              <TextInput
-                label="标题（选填）"
-                placeholder="不填会自动取正文第一句"
-                value={title}
-                onChange={(event) => setTitle(event.currentTarget.value)}
-              />
-              <SegmentedControl
-                aria-label="心情"
-                fullWidth
-                size="xs"
-                color="blue"
-                value={`${moodData.find((item) => item.endsWith(mood))}`}
-                onChange={(value) => setMood(moodFromLabel(value))}
-                data={moodData}
-              />
-            </Stack>
-          </details>
+          <Stack gap="sm">
+            <TextInput
+              label="标题（选填）"
+              placeholder="不填会自动取正文第一句"
+              value={title}
+              onChange={(event) => setTitle(event.currentTarget.value)}
+            />
+            <SegmentedControl
+              aria-label="心情"
+              fullWidth
+              size="xs"
+              color="blue"
+              value={`${moodData.find((item) => item.endsWith(mood))}`}
+              onChange={(value) => setMood(moodFromLabel(value))}
+              data={moodData}
+            />
+          </Stack>
           {audio && (
             <Group
               justify="space-between"

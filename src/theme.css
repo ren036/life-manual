@@ -16,6 +16,10 @@
   --app-cover-blue: #e8edf8;
   --app-cover-warm: #f2eee7;
   --app-cover-mark: #607394;
+  --app-recipe-cover-top: #faf4e9;
+  --app-recipe-cover-bottom: #f0e7d9;
+  --app-recipe-cover-line: #e7ddce;
+  --app-recipe-cover-ink: #423226;
   --app-notes-hero: #2856c9;
   --mantine-color-body: #f5f6f8;
   --mantine-color-text: #1c2534;
@@ -36,6 +40,10 @@
   --app-cover-blue: #263954;
   --app-cover-warm: #3c382f;
   --app-cover-mark: #acc2e4;
+  --app-recipe-cover-top: #302a24;
+  --app-recipe-cover-bottom: #27231f;
+  --app-recipe-cover-line: #41382e;
+  --app-recipe-cover-ink: #f5e7d8;
   --app-notes-hero: #233858;
   --mantine-color-body: #111722;
   --mantine-color-text: #edf2fa;

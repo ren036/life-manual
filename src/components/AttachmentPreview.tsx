@@ -1,16 +1,18 @@
 import { Center, Image } from '@mantine/core';
 import { Image as ImageIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { getAttachmentUrl } from '../storage/database';
 
 export function AttachmentPreview({
   id,
   enabled,
   alt,
+  fallback,
 }: {
   id: string;
   enabled?: boolean;
   alt: string;
+  fallback?: ReactNode;
 }) {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
@@ -36,7 +38,9 @@ export function AttachmentPreview({
     };
   }, [enabled, id]);
   return url ? (
-    <Image src={url} alt={alt} w="100%" h="100%" fit="cover" />
+    <Image src={url} alt={alt} w="100%" h="100%" fit="cover" onError={() => setUrl(undefined)} />
+  ) : fallback !== undefined ? (
+    fallback
   ) : (
     <Center w="100%" h="100%" c="blue">
       <ImageIcon aria-hidden="true" />

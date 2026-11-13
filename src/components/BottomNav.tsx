@@ -1,19 +1,18 @@
-import { BookOpen, CalendarDays, CheckSquare, Library, Plus, UserRound } from 'lucide-react';
+import { BookOpen, FileText, NotebookPen, Search, Settings, Utensils } from 'lucide-react';
 import type { AppTab } from '../types';
 const items = [
-  { id: 'home', label: '今天', icon: CalendarDays },
-  { id: 'records', label: '记录', icon: Library },
-  { id: 'tasks', label: '待办', icon: CheckSquare },
-  { id: 'profile', label: '我的', icon: UserRound },
+  { id: 'recipes', label: '菜谱', icon: Utensils },
+  { id: 'documents', label: '资料', icon: FileText },
+  { id: 'notes', label: '随记', icon: NotebookPen },
 ] as const;
 export function BottomNav({
   active,
   onChange,
-  onAdd,
+  onSearch,
 }: {
   active: AppTab;
   onChange: (tab: AppTab) => void;
-  onAdd?: () => void;
+  onSearch: () => void;
 }) {
   const links = (side: boolean) =>
     items.map(({ id, label, icon: Icon }) => (
@@ -32,21 +31,29 @@ export function BottomNav({
       <aside className="app-sidebar">
         <button type="button" className="sidebar-brand" onClick={() => onChange('home')}>
           <BookOpen size={26} strokeWidth={1.5} />
-          <span>
-            生活手册<small>把日常，慢慢收好</small>
-          </span>
+          <span>生活手册</span>
         </button>
-        <nav aria-label="侧栏导航">{links(true)}</nav>
-        {onAdd && (
-          <button type="button" className="sidebar-capture" onClick={onAdd}>
-            <Plus size={18} />
-            记一下
-          </button>
-        )}
-        <div className="sidebar-footnote">
-          <span className="status-dot" />
-          自己的记录，留在本机
-        </div>
+        <nav aria-label="侧栏导航">
+          {links(true)}
+          <div className="sidebar-tools">
+            <button
+              type="button"
+              onClick={onSearch}
+              aria-current={active === 'records' ? 'page' : undefined}
+            >
+              <Search size={19} strokeWidth={1.5} aria-hidden="true" />
+              <span>全部记录</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange('profile')}
+              aria-current={active === 'profile' ? 'page' : undefined}
+            >
+              <Settings size={19} strokeWidth={1.5} aria-hidden="true" />
+              <span>设置</span>
+            </button>
+          </div>
+        </nav>
       </aside>
       <nav className="mobile-navigation" aria-label="主要导航">
         {links(false)}

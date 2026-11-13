@@ -37,6 +37,7 @@ export function AttachmentPicker({
   onMove,
   onReturn,
   enableCamera = false,
+  showHint = true,
   onBusyChange,
 }: {
   files: DraftAttachment[];
@@ -47,6 +48,7 @@ export function AttachmentPicker({
   onMove?: (attachmentId: string, stepId?: string) => void;
   onReturn?: (attachmentId: string) => void;
   enableCamera?: boolean;
+  showHint?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
   const [error, setError] = useState('');
@@ -162,7 +164,7 @@ export function AttachmentPicker({
               mih={44}
               disabled={busy}
               loading={processing}
-              variant="light"
+              variant="default"
               leftSection={<FilePlus2 size={18} />}
               fullWidth
             >
@@ -182,7 +184,7 @@ export function AttachmentPicker({
                 type="button"
                 mih={44}
                 disabled={busy}
-                variant="light"
+                variant="default"
                 leftSection={<Camera size={18} />}
               >
                 {imagesOnly ? '拍照' : '拍照扫描'}
@@ -191,9 +193,11 @@ export function AttachmentPicker({
           </FileButton>
         )}
       </Group>
-      <Text c="dimmed" size="xs">
-        支持多选，添加后可按需裁剪。照片只保存在本机。
-      </Text>
+      {showHint && (
+        <Text c="dimmed" size="xs">
+          支持多选，添加后可按需裁剪。照片只保存在本机。
+        </Text>
+      )}
       {!!files.length && (
         <SimpleGrid cols={3} spacing="xs">
           {files.map((attachment, index) => (

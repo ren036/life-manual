@@ -42,10 +42,9 @@ export function recordText(record: LibraryRecord) {
   ].join(' ');
 }
 export function recordSummary(record: LibraryRecord) {
-  if (record.kind === 'note') return record.item.content || '一段语音随记';
-  if (record.kind === 'recipe')
-    return record.item.ingredients.join('、') || record.item.notes || '还没有填写食材';
-  return record.item.description || record.item.attachmentName || '还没有添加说明';
+  if (record.kind === 'note') return record.item.content;
+  if (record.kind === 'recipe') return record.item.ingredients.join('、') || record.item.notes;
+  return record.item.description || record.item.attachmentName || '';
 }
 export function recordImage(record: LibraryRecord): string | undefined {
   if (record.kind === 'recipe') {

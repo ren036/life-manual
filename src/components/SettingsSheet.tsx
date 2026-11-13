@@ -10,8 +10,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import {
-  Bell,
-  BellOff,
+  Archive,
   Database,
   Download,
   HardDrive,
@@ -26,9 +25,9 @@ import { ReactNode, useEffect, useState } from 'react';
 interface Props {
   open: boolean;
   embedded?: boolean;
-  notificationsEnabled: boolean;
+  taskCount: number;
   onClose: () => void;
-  onToggleNotifications: () => void;
+  onOpenTaskHistory: () => void;
   onExport: () => void;
   onImport: (file: File) => void;
   installAvailable: boolean;
@@ -58,9 +57,9 @@ function formatDeploymentTime(value: string) {
 export function SettingsSheet({
   open,
   embedded = false,
-  notificationsEnabled,
+  taskCount,
   onClose,
-  onToggleNotifications,
+  onOpenTaskHistory,
   onExport,
   onImport,
   installAvailable,
@@ -154,12 +153,6 @@ export function SettingsSheet({
         />
       )}
       <Action
-        icon={notificationsEnabled ? <Bell size={18} /> : <BellOff size={18} />}
-        title="到期通知"
-        description={notificationsEnabled ? '已开启；支持的浏览器可每日后台检查' : '已关闭'}
-        onClick={onToggleNotifications}
-      />
-      <Action
         icon={<ShieldCheck size={18} />}
         title="持久化存储"
         description={persistent ? '已启用，浏览器会尽量保留数据' : '降低浏览器自动清理数据的可能'}
@@ -187,6 +180,14 @@ export function SettingsSheet({
         description={trashCount ? `${trashCount} 项内容将在 30 天后自动删除` : '回收站是空的'}
         onClick={onOpenTrash}
       />
+      {taskCount > 0 && (
+        <Action
+          icon={<Archive size={18} />}
+          title="历史待办"
+          description={`${taskCount} 项旧待办`}
+          onClick={onOpenTaskHistory}
+        />
+      )}
       <FileButton accept="application/json,.json" onChange={(file) => file && onImport(file)}>
         {(props) => (
           <UnstyledButton {...props} className="settings-action" w="100%">

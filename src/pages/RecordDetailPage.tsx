@@ -13,22 +13,11 @@ import {
   ThemeIcon,
   Title,
 } from '@mantine/core';
-import {
-  BellPlus,
-  Camera,
-  Check,
-  Circle,
-  FileText,
-  Pencil,
-  Share2,
-  Star,
-  Trash2,
-} from 'lucide-react';
+import { Camera, FileText, Pencil, Share2, Star, Trash2 } from 'lucide-react';
 import { ReactNode, useEffect, useState } from 'react';
 import { recordAttachments } from '../attachments';
 import { getAttachmentUrl } from '../storage/database';
-import { dueLabel } from '../dueDates';
-import type { Attachment, CookingRecord, DocumentItem, Recipe, TaskItem } from '../types';
+import type { Attachment, CookingRecord, DocumentItem, Recipe } from '../types';
 function DetailAttachment({ attachment }: { attachment: Attachment }) {
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -122,16 +111,12 @@ export function RecordDetailPage({
   onAddCookingRecord,
   onEditCookingRecord,
   onDeleteCookingRecord,
-  relatedTasks,
-  onCreateRelatedTask,
 }: {
   item: Recipe | DocumentItem;
   onToggleFavorite?: (item: Recipe) => void;
   onAddCookingRecord?: (item: Recipe) => void;
   onEditCookingRecord?: (item: Recipe, record: CookingRecord) => void;
   onDeleteCookingRecord?: (item: Recipe, record: CookingRecord) => void;
-  relatedTasks: TaskItem[];
-  onCreateRelatedTask: (item: Recipe | DocumentItem) => void;
 }) {
   const isRecipe = 'ingredients' in item;
   const attachments = recordAttachments(item);
@@ -160,16 +145,32 @@ export function RecordDetailPage({
       /* 用户取消分享时保持安静 */
     }
   }
+  const showAttachmentsFirst =
+    !isRecipe || (!item.ingredients.length && !steps.length && !description?.trim());
+  const attachmentSection = attachments.length ? (
+    <DetailSection
+      title={isRecipe ? '照片与截图' : '图片与附件'}
+      aside={`${attachments.length} 个`}
+    >
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        {attachments.map((attachment) => (
+          <DetailAttachment key={attachment.id} attachment={attachment} />
+        ))}
+      </SimpleGrid>
+    </DetailSection>
+  ) : null;
   return (
     <Stack className="record-detail" gap={0}>
       <Stack component="header" className="record-detail-header" gap="sm">
-        <Group gap="xs">
-          <Badge>{item.category}</Badge>
+        <Group gap="xs" className="detail-metadata">
+          <Text size="sm" c="dimmed">
+            {item.category}
+          </Text>
           {!isRecipe && item.important && <Badge color="yellow">重要资料</Badge>}
           {item.tags?.map((tag) => (
-            <Badge color="yellow" variant="light" key={tag}>
+            <Text size="sm" c="dimmed" key={tag}>
               #{tag}
-            </Badge>
+            </Text>
           ))}
         </Group>
         <Title order={1}>{item.title}</Title>
@@ -177,10 +178,10 @@ export function RecordDetailPage({
           <Text c="dimmed" size="xs">
             {new Date(item.createdAt).toLocaleDateString('zh-CN')}
           </Text>
-          <Group gap="xs">
+          <Group gap={4}>
             {isRecipe && (
               <Button
-                variant="light"
+                variant="subtle"
                 size="compact-sm"
                 leftSection={<Star size={15} fill={item.favorite ? 'currentColor' : 'none'} />}
                 onClick={() => onToggleFavorite?.(item)}
@@ -189,7 +190,8 @@ export function RecordDetailPage({
               </Button>
             )}
             <Button
-              variant="light"
+              variant="subtle"
+              w="fit-content"
               size="compact-sm"
               leftSection={<Share2 size={15} />}
               onClick={share}
@@ -204,86 +206,33 @@ export function RecordDetailPage({
           <Text>{new Date(`${item.expiryDate}T00:00:00`).toLocaleDateString('zh-CN')}</Text>
         </DetailSection>
       )}
-      {!!attachments.length && (
-        <DetailSection
-          title={isRecipe ? '成品照片' : '图片与附件'}
-          aside={`${attachments.length} 个`}
-        >
-          <SimpleGrid cols={{ base: 1, sm: 2 }}>
-            {attachments.map((attachment) => (
-              <DetailAttachment key={attachment.id} attachment={attachment} />
-            ))}
-          </SimpleGrid>
-        </DetailSection>
-      )}
-      {isRecipe && (
+      {showAttachmentsFirst && attachmentSection}
+      {isRecipe && item.ingredients.length > 0 && (
         <DetailSection title="食材">
-          {item.ingredients.length ? (
-            <Group gap="xs">
-              {item.ingredients.map((ingredient, index) => (
-                <Pill key={index}>{ingredient}</Pill>
-              ))}
-            </Group>
-          ) : (
-            <Text c="dimmed">还没有记录食材</Text>
-          )}
+          <Group gap="xs">
+            {item.ingredients.map((ingredient, index) => (
+              <Pill key={index}>{ingredient}</Pill>
+            ))}
+          </Group>
         </DetailSection>
       )}
-      {isRecipe && (
-        <DetailSection
-          title="下厨记录"
-          aside={cookingRecords.length ? `已做 ${cookingRecords.length} 次` : undefined}
-        >
-          <Stack gap="lg">
-            <Button
-              variant={cookingRecords.length ? 'light' : 'filled'}
-              leftSection={<Camera size={18} />}
-              onClick={() => onAddCookingRecord?.(item)}
-            >
-              记录这次下厨
-            </Button>
-            {cookingRecords.length ? (
-              cookingRecords.map((record, index) => (
-                <Stack key={record.id} gap="sm">
-                  <Group justify="space-between">
-                    <Text fw={700}>第 {cookingRecords.length - index} 次</Text>
-                    <Group gap={3} wrap="nowrap">
-                      <Text c="dimmed" size="sm">
-                        {new Date(`${record.date}T00:00:00`).toLocaleDateString('zh-CN')}
-                      </Text>
-                      <ActionIcon
-                        variant="subtle"
-                        color="gray"
-                        size={44}
-                        onClick={() => onEditCookingRecord?.(item, record)}
-                        aria-label={`编辑第 ${cookingRecords.length - index} 次下厨记录`}
-                      >
-                        <Pencil size={14} />
-                      </ActionIcon>
-                      <ActionIcon
-                        variant="subtle"
-                        color="red"
-                        size={44}
-                        onClick={() => onDeleteCookingRecord?.(item, record)}
-                        aria-label={`删除第 ${cookingRecords.length - index} 次下厨记录`}
-                      >
-                        <Trash2 size={14} />
-                      </ActionIcon>
-                    </Group>
-                  </Group>
-                  {record.notes && <Text>{record.notes}</Text>}
-                  <SimpleGrid cols={{ base: 2, sm: 3 }}>
-                    {record.attachments.map((attachment) => (
-                      <DetailAttachment key={attachment.id} attachment={attachment} />
-                    ))}
-                  </SimpleGrid>
-                </Stack>
-              ))
-            ) : (
-              <Text c="dimmed" ta="center">
-                记下心得或拍张照片，慢慢看见自己的进步。
-              </Text>
-            )}
+      {!!steps.length && (
+        <DetailSection title={isRecipe ? '制作步骤' : '操作步骤'} aside={`${steps.length} 步`}>
+          <Stack gap="xl">
+            {steps.map((step, index) => (
+              <Stack key={step.id} gap="sm">
+                <Group gap="xs">
+                  <ThemeIcon radius="xl">{index + 1}</ThemeIcon>
+                  <Text fw={700}>步骤 {index + 1}</Text>
+                </Group>
+                {step.text && <Text style={{ whiteSpace: 'pre-wrap' }}>{step.text}</Text>}
+                <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                  {step.attachments.map((attachment) => (
+                    <DetailAttachment key={attachment.id} attachment={attachment} />
+                  ))}
+                </SimpleGrid>
+              </Stack>
+            ))}
           </Stack>
         </DetailSection>
       )}
@@ -305,54 +254,51 @@ export function RecordDetailPage({
           </Stack>
         </DetailSection>
       )}
-      <DetailSection
-        title="相关待办"
-        aside={relatedTasks.length ? `${relatedTasks.length} 项` : undefined}
-      >
-        <Stack gap="sm">
-          <Button
-            variant={relatedTasks.length ? 'light' : 'filled'}
-            leftSection={<BellPlus size={18} />}
-            onClick={() => onCreateRelatedTask(item)}
-          >
-            {isRecipe ? '添加相关待办' : '添加到期提醒'}
-          </Button>
-          {relatedTasks.map((task) => (
-            <Paper withBorder radius="md" p="sm" key={task.id}>
-              <Group wrap="nowrap">
-                <ThemeIcon
-                  variant={task.completed ? 'filled' : 'light'}
-                  color="blue"
-                  radius="xl"
-                  size="sm"
-                >
-                  {task.completed ? <Check size={13} /> : <Circle size={13} />}
-                </ThemeIcon>
-                <Stack gap={0} flex={1}>
-                  <Text fw={650} size="sm" td={task.completed ? 'line-through' : undefined}>
-                    {task.title}
-                  </Text>
-                  <Text c="dimmed" size="xs">
-                    {task.dueDate ? dueLabel(task.dueDate).replace('到期', '截止') : '没有截止日期'}
-                  </Text>
-                </Stack>
-              </Group>
-            </Paper>
-          ))}
-        </Stack>
-      </DetailSection>
-      {!!steps.length && (
-        <DetailSection title={isRecipe ? '制作步骤' : '操作步骤'} aside={`${steps.length} 步`}>
-          <Stack gap="xl">
-            {steps.map((step, index) => (
-              <Stack key={step.id} gap="sm">
-                <Group gap="xs">
-                  <ThemeIcon radius="xl">{index + 1}</ThemeIcon>
-                  <Text fw={700}>步骤 {index + 1}</Text>
+      {!showAttachmentsFirst && attachmentSection}
+      {isRecipe && (
+        <DetailSection
+          title="下厨记录"
+          aside={cookingRecords.length ? `已做 ${cookingRecords.length} 次` : undefined}
+        >
+          <Stack gap="lg">
+            <Button
+              variant="subtle"
+              leftSection={<Camera size={18} />}
+              onClick={() => onAddCookingRecord?.(item)}
+            >
+              记录这次下厨
+            </Button>
+            {cookingRecords.map((record, index) => (
+              <Stack key={record.id} gap="sm">
+                <Group justify="space-between">
+                  <Text fw={700}>第 {cookingRecords.length - index} 次</Text>
+                  <Group gap={3} wrap="nowrap">
+                    <Text c="dimmed" size="sm">
+                      {new Date(`${record.date}T00:00:00`).toLocaleDateString('zh-CN')}
+                    </Text>
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      size={44}
+                      onClick={() => onEditCookingRecord?.(item, record)}
+                      aria-label={`编辑第 ${cookingRecords.length - index} 次下厨记录`}
+                    >
+                      <Pencil size={14} />
+                    </ActionIcon>
+                    <ActionIcon
+                      variant="subtle"
+                      color="red"
+                      size={44}
+                      onClick={() => onDeleteCookingRecord?.(item, record)}
+                      aria-label={`删除第 ${cookingRecords.length - index} 次下厨记录`}
+                    >
+                      <Trash2 size={14} />
+                    </ActionIcon>
+                  </Group>
                 </Group>
-                {step.text && <Text>{step.text}</Text>}
-                <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                  {step.attachments.map((attachment) => (
+                {record.notes && <Text>{record.notes}</Text>}
+                <SimpleGrid cols={{ base: 2, sm: 3 }}>
+                  {record.attachments.map((attachment) => (
                     <DetailAttachment key={attachment.id} attachment={attachment} />
                   ))}
                 </SimpleGrid>

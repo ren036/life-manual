@@ -16,7 +16,7 @@ export function WelcomeGuide({
     {
       icon: <Heart size={28} />,
       title: '欢迎使用生活手册',
-      body: '随手记下，想用时找得到。随记、资料和菜谱都收在「记录」，今天要做的事放在「待办」。',
+      body: '在「菜谱」记下食材和做法，在「资料」保存图片和文件。需要时可以用搜索找回来。',
     },
     {
       icon: <ShieldCheck size={28} />,
@@ -26,7 +26,7 @@ export function WelcomeGuide({
     {
       icon: <Database size={28} />,
       title: '从空白手册开始',
-      body: '从「今天」点一下就能记下想法，也可以保存资料、添加待办。你的手册从第一条真实记录开始。',
+      body: '在菜谱页点「记菜谱」，可以写下做法，也可以先存一张截图。',
     },
   ];
   const page = pages[step];

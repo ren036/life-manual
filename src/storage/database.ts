@@ -324,28 +324,6 @@ export async function reopenRecurringTask(item: TaskItem, generatedTaskId: strin
   await complete(transaction);
 }
 
-export async function setReminderEnabled(enabled: boolean): Promise<void> {
-  const database = await openDatabase();
-  const transaction = database.transaction(SETTINGS_STORE, 'readwrite');
-  transaction.objectStore(SETTINGS_STORE).put(enabled, 'reminders-enabled');
-  await complete(transaction);
-}
-
-export async function claimReminderDate(date: string): Promise<boolean> {
-  const database = await openDatabase();
-  const transaction = database.transaction(SETTINGS_STORE, 'readwrite');
-  const store = transaction.objectStore(SETTINGS_STORE);
-  const key = 'last-reminder-date';
-  const previous = (await requestResult(store.get(key))) as string | undefined;
-  if (previous === date) {
-    await complete(transaction);
-    return false;
-  }
-  store.put(date, key);
-  await complete(transaction);
-  return true;
-}
-
 export async function deleteRecord(item: Recipe | DocumentItem): Promise<void> {
   await putItem(recordStore(item), {
     ...item,

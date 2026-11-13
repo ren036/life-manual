@@ -2,6 +2,7 @@ import {
   ActionIcon,
   Button,
   Checkbox,
+  Chip,
   Collapse,
   Fieldset,
   Group,
@@ -58,7 +59,7 @@ interface Props {
   initialItem?: SavedItem;
   onClose: () => void;
   onSave: (item: SavedItem, files: PendingAttachment[]) => Promise<void>;
-  relatedRecordOptions: { value: string; label: string }[];
+  relatedRecordOptions?: { value: string; label: string }[];
   defaultRelatedRecord?: RelatedRecordRef;
   defaultTask?: { title: string; dueDate?: string };
 }
@@ -141,7 +142,7 @@ function RecordEditor({
   initialItem,
   onClose,
   onSave,
-  relatedRecordOptions,
+  relatedRecordOptions = [],
   defaultRelatedRecord,
   defaultTask,
 }: Props) {
@@ -209,7 +210,12 @@ function RecordEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [stepsOpen, setStepsOpen] = useState(false);
+  const [emptyStep] = useState<DraftStep>(() => ({
+    id: crypto.randomUUID(),
+    text: '',
+    attachments: [],
+  }));
+  const visibleSteps = mode === 'recipes' && !steps.length ? [emptyStep] : steps;
   const [busyPickers, setBusyPickers] = useState<Set<string>>(new Set());
   const savingRef = useRef(false);
   const attachmentBusy = busyPickers.size > 0;
@@ -406,13 +412,6 @@ function RecordEditor({
                   : '编辑待办'
               : labels[mode]}
           </Title>
-          <Text c="dimmed" size="xs">
-            {mode === 'tasks'
-              ? '先记下，之后再安排'
-              : mode === 'documents'
-                ? '名称和说明先保存，文件可以稍后补充'
-                : '先记菜名，照片和做法可以慢慢补充'}
-          </Text>
         </Stack>
       }
     >
@@ -459,9 +458,10 @@ function RecordEditor({
                   (index + 1) +
                   (step.text.trim() ? '：' + step.text.trim().slice(0, 20) : ''),
               }))}
-              onMove={moveAttachmentToStep}
+              onMove={initialItem ? moveAttachmentToStep : undefined}
               imagesOnly={mode === 'recipes'}
               enableCamera
+              showHint={false}
               label={mode === 'recipes' ? '添加照片' : '图片或文件'}
             />
           )}
@@ -484,92 +484,47 @@ function RecordEditor({
               radius="md"
             />
           )}
-          <Textarea
-            label={mode === 'tasks' ? '备注' : mode === 'recipes' ? '心得与备注' : '说明'}
-            value={detail}
-            onChange={(e) => setDetail(e.currentTarget.value)}
-            placeholder="可以先简单记几句"
-            minRows={3}
-            autosize
-            radius="md"
-          />
-          <Button
-            type="button"
-            variant="light"
-            color="gray"
-            leftSection={<SlidersHorizontal size={17} />}
-            rightSection={
-              <ChevronDown
-                size={17}
-                style={{ transform: advancedOpen ? 'rotate(180deg)' : undefined }}
+          {mode === 'tasks' && (
+            <>
+              <Textarea
+                label="备注"
+                value={detail}
+                onChange={(e) => setDetail(e.currentTarget.value)}
+                minRows={2}
+                autosize
+                radius="md"
               />
-            }
-            justify="space-between"
-            onClick={() => setAdvancedOpen((value) => !value)}
-            aria-expanded={advancedOpen}
-          >
-            更多设置
-          </Button>
-          {!advancedOpen && (
-            <Text size="xs" c="dimmed">
-              {[
-                category || (mode === 'recipes' ? '家常菜' : mode === 'tasks' ? '生活' : '其他'),
-                tags && '标签：' + tags,
-                favorite && '已收藏',
-                important && '重要资料',
-                mode === 'recipes' && ingredients && '已填食材',
-                expiryDate && '到期：' + expiryDate,
-                mode === 'tasks' && priority !== '普通' && priority,
-                repeat !== '不重复' && repeat,
-                relatedRecord && '已关联内容',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </Text>
-          )}
-          <Collapse expanded={advancedOpen}>
-            <Paper withBorder radius="lg" p="md">
-              <Stack gap="md">
-                {mode === 'recipes' && (
-                  <Textarea
-                    label="食材"
-                    value={ingredients}
-                    onChange={(e) => setIngredients(e.currentTarget.value)}
-                    placeholder={'一行一种，例如：\n鸡蛋 2 个\n番茄 300 克'}
-                    description="一行一种食材，用量和单位会完整保留"
-                    autosize
-                    minRows={3}
-                    radius="md"
+              <Button
+                type="button"
+                variant="light"
+                color="gray"
+                leftSection={<SlidersHorizontal size={17} />}
+                rightSection={
+                  <ChevronDown
+                    size={17}
+                    style={{ transform: advancedOpen ? 'rotate(180deg)' : undefined }}
                   />
-                )}
-                {mode === 'documents' && (
+                }
+                justify="space-between"
+                onClick={() => setAdvancedOpen((value) => !value)}
+                aria-expanded={advancedOpen}
+              >
+                更多设置
+              </Button>
+              <Collapse expanded={advancedOpen}>
+                <Stack gap="md">
+                  <Select
+                    label="分类"
+                    value={category}
+                    onChange={(value) => setCategory(value || '')}
+                    data={categoryOptions(mode, category)}
+                    allowDeselect={false}
+                  />
                   <TextInput
-                    type="date"
-                    label="到期日期或保修期（可选）"
-                    value={expiryDate}
-                    onInput={(e) => setExpiryDate(e.currentTarget.value)}
-                    onChange={(e) => setExpiryDate(e.currentTarget.value)}
-                    radius="md"
+                    label="标签"
+                    value={tags}
+                    onChange={(e) => setTags(e.currentTarget.value)}
                   />
-                )}
-                <Select
-                  label="分类"
-                  value={category}
-                  onChange={(value) => setCategory(value || '')}
-                  data={categoryOptions(mode, category)}
-                  placeholder="选择分类"
-                  searchable
-                  allowDeselect={false}
-                  radius="md"
-                />
-                <TextInput
-                  label="标签（可选）"
-                  value={tags}
-                  onChange={(e) => setTags(e.currentTarget.value)}
-                  placeholder="用逗号分开，例如：孩子、常用、2026"
-                  radius="md"
-                />
-                {mode === 'tasks' && (
                   <>
                     <Select
                       label="关联菜谱或资料（可选）"
@@ -673,7 +628,175 @@ function RecordEditor({
                       </>
                     )}
                   </>
+                </Stack>
+              </Collapse>
+            </>
+          )}
+          {mode !== 'tasks' && (
+            <>
+              {mode === 'recipes' && (
+                <Textarea
+                  label="食材"
+                  value={ingredients}
+                  onChange={(e) => setIngredients(e.currentTarget.value)}
+                  placeholder={'一行一种，例如：\n鸡蛋 2 个\n番茄 300 克'}
+                  autosize
+                  minRows={2}
+                  radius="md"
+                />
+              )}
+              {mode === 'documents' && (
+                <Textarea
+                  label="说明"
+                  value={detail}
+                  onChange={(e) => setDetail(e.currentTarget.value)}
+                  minRows={2}
+                  autosize
+                  radius="md"
+                />
+              )}
+              <Stack gap="sm" component="section" aria-label="步骤编辑">
+                {visibleSteps.map((step, index) => (
+                  <Stack gap="sm" key={step.id}>
+                    {(steps.length > 1 ||
+                      (steps.length > 0 &&
+                        (mode === 'documents' || step.attachments.length > 0))) && (
+                      <Group justify="space-between">
+                        <Group gap={5}>
+                          <ActionIcon
+                            size={44}
+                            type="button"
+                            variant="default"
+                            disabled={index === 0}
+                            aria-label={`上移步骤 ${index + 1}`}
+                            onClick={() => moveStep(index, -1)}
+                          >
+                            <ArrowUp size={17} />
+                          </ActionIcon>
+                          <ActionIcon
+                            size={44}
+                            type="button"
+                            variant="default"
+                            disabled={index === steps.length - 1}
+                            aria-label={`下移步骤 ${index + 1}`}
+                            onClick={() => moveStep(index, 1)}
+                          >
+                            <ArrowDown size={17} />
+                          </ActionIcon>
+                          <ActionIcon
+                            size={44}
+                            type="button"
+                            variant="light"
+                            color="red"
+                            aria-label={`删除步骤 ${index + 1}`}
+                            onClick={() => setSteps(steps.filter((item) => item.id !== step.id))}
+                          >
+                            <Trash2 size={17} />
+                          </ActionIcon>
+                        </Group>
+                      </Group>
+                    )}
+                    <Textarea
+                      label={
+                        steps.length > 1
+                          ? `步骤 ${index + 1}`
+                          : mode === 'recipes'
+                            ? '做法'
+                            : '操作步骤'
+                      }
+                      value={step.text}
+                      onChange={(e) =>
+                        setSteps(
+                          visibleSteps.map((item) =>
+                            item.id === step.id ? { ...item, text: e.currentTarget.value } : item,
+                          ),
+                        )
+                      }
+                      placeholder="写下做法，可以分行记录"
+                      autosize
+                      minRows={2}
+                      radius="md"
+                    />
+                    {steps.length > 0 &&
+                      (mode === 'documents' ||
+                        !!initialItem ||
+                        step.attachments.length > 0 ||
+                        steps.length > 1) && (
+                        <AttachmentPicker
+                          files={step.attachments}
+                          onBusyChange={(busy) => pickerBusy(step.id, busy)}
+                          imagesOnly={mode === 'recipes'}
+                          label={mode === 'recipes' ? '添加步骤图片' : '添加步骤附件'}
+                          showHint={false}
+                          onReturn={(attachmentId) => returnAttachment(step.id, attachmentId)}
+                          onChange={(attachments) =>
+                            setSteps(
+                              steps.map((item) =>
+                                item.id === step.id ? { ...item, attachments } : item,
+                              ),
+                            )
+                          }
+                        />
+                      )}
+                  </Stack>
+                ))}
+                {(mode === 'documents' ||
+                  steps.some((step) => step.text.trim() || step.attachments.length)) && (
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    leftSection={<Plus size={18} />}
+                    onClick={() =>
+                      setSteps([...steps, { id: crypto.randomUUID(), text: '', attachments: [] }])
+                    }
+                  >
+                    {mode === 'documents' && !steps.length ? '添加操作步骤' : '添加一步'}
+                  </Button>
                 )}
+              </Stack>
+              {mode === 'recipes' && (
+                <Textarea
+                  label="心得与备注"
+                  value={detail}
+                  onChange={(e) => setDetail(e.currentTarget.value)}
+                  minRows={2}
+                  autosize
+                  radius="md"
+                />
+              )}
+              <Stack gap="sm" component="section" aria-label="分类与标签">
+                {mode === 'documents' && (
+                  <TextInput
+                    type="date"
+                    label="到期日期或保修期（可选）"
+                    value={expiryDate}
+                    onInput={(e) => setExpiryDate(e.currentTarget.value)}
+                    onChange={(e) => setExpiryDate(e.currentTarget.value)}
+                    radius="md"
+                  />
+                )}
+                <fieldset className="editor-categories">
+                  <legend>分类</legend>
+                  <Chip.Group
+                    value={category || (mode === 'recipes' ? '家常菜' : '其他')}
+                    onChange={setCategory}
+                  >
+                    <Group gap="xs">
+                      {categoryOptions(mode, category).map((option) => (
+                        <Chip key={option} value={option} size="sm">
+                          {option}
+                        </Chip>
+                      ))}
+                    </Group>
+                  </Chip.Group>
+                </fieldset>
+                <TextInput
+                  label="标签（可选）"
+                  value={tags}
+                  onChange={(e) => setTags(e.currentTarget.value)}
+                  placeholder="用逗号分隔"
+                  radius="md"
+                />
                 {mode === 'recipes' && (
                   <Checkbox
                     checked={favorite}
@@ -691,150 +814,39 @@ function RecordEditor({
                   />
                 )}
               </Stack>
-            </Paper>
-          </Collapse>
-          {mode !== 'tasks' && (
-            <>
-              {mode === 'documents' && (
-                <Paper withBorder radius="lg" p="md">
-                  <Stack gap="sm">
-                    <Button
-                      type="button"
-                      variant="light"
-                      leftSection={<ScanText size={18} />}
-                      loading={ocrRunning}
-                      disabled={!files.some((file) => file.type.startsWith('image/'))}
-                      onClick={() => void runOcr()}
-                    >
-                      识别首张图片文字
-                    </Button>
-                    {ocrRunning && (
-                      <Progress
-                        value={Math.round(ocrProgress * 100)}
-                        animated
-                        aria-label={`文字识别进度 ${Math.round(ocrProgress * 100)}%`}
-                      />
-                    )}
-                    <Text c="dimmed" size="xs">
-                      首次识别会加载本地中文模型，之后可离线使用；图片不会上传。
-                    </Text>
-                    {(ocrText || ocrRunning) && (
-                      <Textarea
-                        label="识别文字（可编辑，会参与搜索）"
-                        value={ocrText}
-                        onChange={(event) => setOcrText(event.currentTarget.value)}
-                        minRows={5}
-                        autosize
-                      />
-                    )}
-                  </Stack>
-                </Paper>
-              )}
-              {!stepsOpen && !steps.length && (
-                <Button
-                  type="button"
-                  variant="subtle"
-                  leftSection={<Plus size={18} />}
-                  onClick={() => {
-                    setStepsOpen(true);
-                    setSteps([{ id: crypto.randomUUID(), text: '', attachments: [] }]);
-                  }}
-                >
-                  {mode === 'recipes' ? '添加制作步骤（可选）' : '添加操作步骤（可选）'}
-                </Button>
-              )}
-              <Collapse expanded={stepsOpen || !!steps.length}>
-                <Stack component="section" gap="md" aria-label="步骤编辑">
-                  <Group justify="space-between">
-                    <Title order={3}>{mode === 'recipes' ? '制作步骤' : '操作步骤'}（可选）</Title>
-                    <Text c="dimmed" size="xs">
-                      {steps.length} 步
-                    </Text>
-                  </Group>
-                  {steps.map((step, index) => (
-                    <Paper withBorder radius="lg" p="md" key={step.id}>
-                      <Stack gap="md">
-                        <Group justify="space-between">
-                          <Text fw={700}>步骤 {index + 1}</Text>
-                          <Group gap={5}>
-                            <ActionIcon
-                              size={44}
-                              type="button"
-                              variant="default"
-                              disabled={index === 0}
-                              aria-label={`上移步骤 ${index + 1}`}
-                              onClick={() => moveStep(index, -1)}
-                            >
-                              <ArrowUp size={17} />
-                            </ActionIcon>
-                            <ActionIcon
-                              size={44}
-                              type="button"
-                              variant="default"
-                              disabled={index === steps.length - 1}
-                              aria-label={`下移步骤 ${index + 1}`}
-                              onClick={() => moveStep(index, 1)}
-                            >
-                              <ArrowDown size={17} />
-                            </ActionIcon>
-                            <ActionIcon
-                              size={44}
-                              type="button"
-                              variant="light"
-                              color="red"
-                              aria-label={`删除步骤 ${index + 1}`}
-                              onClick={() => setSteps(steps.filter((item) => item.id !== step.id))}
-                            >
-                              <Trash2 size={17} />
-                            </ActionIcon>
-                          </Group>
-                        </Group>
+              {mode === 'documents' &&
+                (ocrText || files.some((file) => file.type.startsWith('image/'))) && (
+                  <Paper withBorder radius="lg" p="md">
+                    <Stack gap="sm">
+                      <Button
+                        type="button"
+                        variant="light"
+                        leftSection={<ScanText size={18} />}
+                        loading={ocrRunning}
+                        disabled={!files.some((file) => file.type.startsWith('image/'))}
+                        onClick={() => void runOcr()}
+                      >
+                        识别首张图片文字
+                      </Button>
+                      {ocrRunning && (
+                        <Progress
+                          value={Math.round(ocrProgress * 100)}
+                          animated
+                          aria-label={`文字识别进度 ${Math.round(ocrProgress * 100)}%`}
+                        />
+                      )}
+                      {(ocrText || ocrRunning) && (
                         <Textarea
-                          label={`步骤 ${index + 1} 说明`}
-                          value={step.text}
-                          onChange={(e) =>
-                            setSteps(
-                              steps.map((item) =>
-                                item.id === step.id
-                                  ? { ...item, text: e.currentTarget.value }
-                                  : item,
-                              ),
-                            )
-                          }
-                          placeholder="这一步要做什么？可以记下时间、用量和小技巧"
+                          label="识别文字（可编辑，会参与搜索）"
+                          value={ocrText}
+                          onChange={(event) => setOcrText(event.currentTarget.value)}
+                          minRows={5}
                           autosize
-                          minRows={3}
-                          radius="md"
                         />
-                        <AttachmentPicker
-                          files={step.attachments}
-                          onBusyChange={(busy) => pickerBusy(step.id, busy)}
-                          imagesOnly={mode === 'recipes'}
-                          label={`添加步骤 ${index + 1} ${mode === 'recipes' ? '图片' : '图片或文件'}（可多选）`}
-                          onReturn={(attachmentId) => returnAttachment(step.id, attachmentId)}
-                          onChange={(attachments) =>
-                            setSteps(
-                              steps.map((item) =>
-                                item.id === step.id ? { ...item, attachments } : item,
-                              ),
-                            )
-                          }
-                        />
-                      </Stack>
-                    </Paper>
-                  ))}
-                  <Button
-                    type="button"
-                    variant="light"
-                    leftSection={<Plus size={18} />}
-                    onClick={() =>
-                      setSteps([...steps, { id: crypto.randomUUID(), text: '', attachments: [] }])
-                    }
-                  >
-                    添加步骤
-                  </Button>
-                </Stack>
-              </Collapse>
+                      )}
+                    </Stack>
+                  </Paper>
+                )}
             </>
           )}
         </Stack>

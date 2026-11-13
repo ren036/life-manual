@@ -29,6 +29,13 @@ function watchInstallingWorker(worker: ServiceWorker) {
   checkState();
 }
 
+function unregisterLegacyReminders(registration: ServiceWorkerRegistration) {
+  const { periodicSync } = registration as ServiceWorkerRegistration & {
+    periodicSync?: { unregister: (tag: string) => Promise<void> };
+  };
+  void periodicSync?.unregister('life-manual-reminders').catch(() => undefined);
+}
+
 async function latestDeploymentVersion() {
   try {
     const response = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -46,6 +53,7 @@ async function checkForUpdate() {
     `/service-worker.js?v=${encodeURIComponent(deployedAt)}`,
     { updateViaCache: 'none' },
   );
+  unregisterLegacyReminders(registration);
 
   if (registration.waiting && navigator.serviceWorker.controller) {
     announceUpdate(registration.waiting);
@@ -62,24 +70,6 @@ export function onAppUpdateAvailable(listener: UpdateListener) {
   return () => {
     updateListeners.delete(listener);
   };
-}
-
-export async function configurePeriodicReminders(enabled: boolean): Promise<void> {
-  const registration = await navigator.serviceWorker.ready;
-  const periodicSync = (
-    registration as ServiceWorkerRegistration & {
-      periodicSync?: {
-        register: (tag: string, options: { minInterval: number }) => Promise<void>;
-        unregister: (tag: string) => Promise<void>;
-      };
-    }
-  ).periodicSync;
-
-  if (enabled) {
-    await periodicSync?.register('life-manual-reminders', { minInterval: 86400000 });
-  } else {
-    await periodicSync?.unregister('life-manual-reminders');
-  }
 }
 
 export function registerServiceWorker() {

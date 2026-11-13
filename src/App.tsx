@@ -8,8 +8,8 @@ import {
   useMantineColorScheme,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { ArrowLeft, BookOpen, Pencil, Search } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, BookOpen, Pencil, Search, Settings } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { matchPath, Navigate, useLocation, useNavigate, useRoutes } from 'react-router';
 import { AddRecordSheet } from './components/AddRecordSheet';
 import { BottomNav } from './components/BottomNav';
@@ -23,18 +23,14 @@ import { useAppData } from './hooks/useAppData';
 import { useBackup } from './hooks/useBackup';
 import { useDeleteActions } from './hooks/useDeleteActions';
 import { useEditor } from './hooks/useEditor';
-import { rememberPageScroll, resetTaskView, usePageScroll } from './hooks/usePageState';
-import { useReminders } from './hooks/useReminders';
-import { useTaskActions } from './hooks/useTaskActions';
+import { rememberPageScroll, usePageScroll } from './hooks/usePageState';
 import { useTrash } from './hooks/useTrash';
-import { useRecentRecords } from './hooks/useRecentRecords';
-import { TodayPage } from './pages/TodayPage';
 import { RecordsPage } from './pages/RecordsPage';
 import { NoteDetailPage } from './pages/NoteDetailPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RecordDetailPage } from './pages/RecordDetailPage';
 import { TasksPage } from './pages/TasksPage';
-import { libraryRecords, type LibraryRecord } from './library';
+import type { LibraryRecord } from './library';
 import { relatedRecordKey } from './relatedRecords';
 import { onAppUpdateAvailable } from './serviceWorker';
 import type { AppTab } from './types';
@@ -51,14 +47,26 @@ export default function App() {
     matchPath('/recipes/:id', location.pathname) ?? matchPath('/documents/:id', location.pathname);
   const noteMatch = matchPath('/notes/:id', location.pathname);
   const isDetail = !!(detailMatch || noteMatch);
+  const recordType = new URLSearchParams(location.search).get('type');
+  const detailTab = noteMatch
+    ? 'notes'
+    : location.pathname.startsWith('/documents/')
+      ? 'documents'
+      : 'recipes';
   const tab: AppTab =
     location.pathname === '/profile'
       ? 'profile'
       : location.pathname === '/tasks'
         ? 'tasks'
-        : location.pathname === '/'
-          ? 'home'
-          : 'records';
+        : isDetail
+          ? detailTab
+          : recordType === 'document'
+            ? 'documents'
+            : recordType === 'note'
+              ? 'notes'
+              : location.pathname === '/' || recordType === 'recipe'
+                ? 'recipes'
+                : 'records';
   const setTab = (next: AppTab) => {
     rememberPageScroll(location.pathname + location.search);
     const target =
@@ -72,6 +80,10 @@ export default function App() {
               ? '/records?type=note'
               : '/' + next;
     navigate(target);
+  };
+  const openSearch = () => {
+    rememberPageScroll(location.pathname + location.search);
+    navigate('/records?search=1');
   };
   const openRecord = (kind: 'recipes' | 'documents' | 'notes', id: string) => {
     rememberPageScroll(location.pathname + location.search);
@@ -107,14 +119,12 @@ export default function App() {
     addCookingRecord,
     toggleFavorite,
   } = useEditor(data, setTab, openRecord);
-  const { removeNote, removeTask, removeRecord, removeCookingRecord } = useDeleteActions(
+  const { removeNote, removeRecord, removeCookingRecord } = useDeleteActions(data, setTab);
+  const { lastBackupAt, downloadBackup, restoreBackup, confirmClearAllData } = useBackup(
     data,
     setTab,
+    () => setPanel(null),
   );
-  const { busyTaskIds, toggleTask, skipTask } = useTaskActions(data);
-  const { notificationsEnabled, toggleNotifications } = useReminders(data);
-  const { lastBackupAt, backupOverdue, downloadBackup, restoreBackup, confirmClearAllData } =
-    useBackup(data, setTab, () => setPanel(null));
   const { openTrash, restoreFromTrash, permanentlyRemoveFromTrash, confirmEmptyTrash } = useTrash(
     data,
     () => setPanel('trash'),
@@ -169,8 +179,6 @@ export default function App() {
   }
 
   const recordData = { recipes, documents, notes };
-  const records = useMemo(() => libraryRecords(recordData), [recipes, documents, notes]);
-  const { recent, remember } = useRecentRecords(records);
   const detailItem = detailMatch?.params.id
     ? (location.pathname.startsWith('/recipes/') ? recipes : documents).find(
         (item) => item.id === detailMatch.params.id,
@@ -179,15 +187,6 @@ export default function App() {
   const noteItem = noteMatch?.params.id
     ? notes.find((item) => item.id === noteMatch.params.id)
     : undefined;
-  useEffect(() => {
-    if (detailItem)
-      remember(
-        'ingredients' in detailItem
-          ? { kind: 'recipe', item: detailItem }
-          : { kind: 'document', item: detailItem },
-      );
-    else if (noteItem) remember({ kind: 'note', item: noteItem });
-  }, [location.pathname, detailItem?.id, noteItem?.id]);
   const onOpenLibrary = (record: LibraryRecord) =>
     openRecord(
       record.kind === 'recipe' ? 'recipes' : record.kind === 'document' ? 'documents' : 'notes',
@@ -208,13 +207,9 @@ export default function App() {
       '资料 · ' + item.title,
     ]),
   ]);
-  const relatedRecordOptions = Object.entries(relatedRecordLabels).map(([value, label]) => ({
-    value,
-    label,
-  }));
   const settings = {
-    notificationsEnabled,
-    onToggleNotifications: toggleNotifications,
+    taskCount: tasks.length,
+    onOpenTaskHistory: () => setTab('tasks'),
     onExport: downloadBackup,
     onImport: restoreBackup,
     installAvailable: !!installPrompt,
@@ -232,56 +227,19 @@ export default function App() {
       onAddCookingRecord={startCooking}
       onEditCookingRecord={startCooking}
       onDeleteCookingRecord={(item, record) => void removeCookingRecord(item, record)}
-      relatedTasks={tasks.filter(
-        (task) =>
-          task.relatedRecord?.id === detailItem.id &&
-          task.relatedRecord.kind === ('ingredients' in detailItem ? 'recipe' : 'document'),
-      )}
-      onCreateRelatedTask={(item) =>
-        startAdd(
-          'tasks',
-          { kind: 'ingredients' in item ? 'recipe' : 'document', id: item.id },
-          {
-            title: 'ingredients' in item ? '准备做' + item.title : item.title + '到期提醒',
-            dueDate: 'expiryDate' in item ? item.expiryDate : undefined,
-          },
-        )
-      }
     />
   ) : (
     <div className="empty-library">
       <h2>没有找到这条记录</h2>
-      <Button variant="light" onClick={() => setTab('records')}>
-        回到记录
+      <Button variant="light" onClick={() => setTab(detailTab)}>
+        返回列表
       </Button>
     </div>
   );
   const page = useRoutes([
     {
       path: '/',
-      element: (
-        <TodayPage
-          records={records}
-          recent={recent}
-          tasks={tasks}
-          documents={documents}
-          busyTaskIds={busyTaskIds}
-          onOpenRecord={onOpenLibrary}
-          onEditTask={startEdit}
-          onToggleTask={toggleTask}
-          onAddNote={() => startNote()}
-          onAddDocument={() => startAdd('documents')}
-          onAddRecipe={() => startAdd('recipes')}
-          onAddTask={() => startAdd('tasks')}
-          onViewTasks={() => {
-            resetTaskView();
-            setTab('tasks');
-          }}
-          onViewRecords={() => setTab('records')}
-          backupOverdue={backupOverdue}
-          onBackup={downloadBackup}
-        />
-      ),
+      element: <Navigate to="/records?type=recipe" replace />,
     },
     {
       path: '/records',
@@ -291,8 +249,6 @@ export default function App() {
       path: '/profile',
       element: (
         <ProfilePage
-          recordCount={records.length}
-          pendingCount={tasks.filter((task) => !task.completed).length}
           dark={dark}
           onToggleTheme={() => setColorScheme(dark ? 'light' : 'dark')}
           settings={settings}
@@ -304,12 +260,7 @@ export default function App() {
       element: (
         <TasksPage
           tasks={tasks}
-          onToggle={toggleTask}
-          onEdit={startEdit}
-          onDelete={removeTask}
-          onSkip={skipTask}
-          onAdd={() => startAdd('tasks')}
-          busyTaskIds={busyTaskIds}
+          onBack={() => setTab('profile')}
           relatedRecordLabels={relatedRecordLabels}
           onOpenRelated={(reference) =>
             openRecord(reference.kind === 'recipe' ? 'recipes' : 'documents', reference.id)
@@ -326,7 +277,7 @@ export default function App() {
       ) : (
         <div className="empty-library">
           <h2>没有找到这条随记</h2>
-          <Button onClick={() => setTab('records')}>回到记录</Button>
+          <Button onClick={() => setTab('notes')}>回到随记</Button>
         </div>
       ),
     },
@@ -349,9 +300,9 @@ export default function App() {
   };
   return (
     <div className="app-shell">
-      <BottomNav active={tab} onChange={setTab} onAdd={() => startNote()} />
+      <BottomNav active={tab} onChange={setTab} onSearch={openSearch} />
       <div className="app-workspace">
-        <header className="app-topbar">
+        <header className={'app-topbar' + (isDetail ? '' : ' app-topbar--main')}>
           {isDetail ? (
             <div className="detail-toolbar">
               <div>
@@ -359,7 +310,7 @@ export default function App() {
                   variant="subtle"
                   color="gray"
                   size={44}
-                  onClick={() => (location.state?.returnTo ? navigate(-1) : setTab('records'))}
+                  onClick={() => (location.state?.returnTo ? navigate(-1) : setTab(detailTab))}
                   aria-label="返回上一页"
                 >
                   <ArrowLeft size={21} />
@@ -393,15 +344,26 @@ export default function App() {
                 <BookOpen size={21} strokeWidth={1.6} />
                 生活手册
               </button>
-              <ActionIcon
-                size={44}
-                color="gray"
-                variant="subtle"
-                aria-label="搜索全部记录"
-                onClick={() => navigate('/records?search=1')}
-              >
-                <Search size={21} strokeWidth={1.6} />
-              </ActionIcon>
+              <Group gap={0}>
+                <ActionIcon
+                  size={44}
+                  color="gray"
+                  variant="subtle"
+                  aria-label="搜索全部记录"
+                  onClick={openSearch}
+                >
+                  <Search size={21} strokeWidth={1.6} aria-hidden="true" />
+                </ActionIcon>
+                <ActionIcon
+                  size={44}
+                  color="gray"
+                  variant="subtle"
+                  aria-label="设置"
+                  onClick={() => setTab('profile')}
+                >
+                  <Settings size={21} strokeWidth={1.6} aria-hidden="true" />
+                </ActionIcon>
+              </Group>
             </>
           )}
         </header>
@@ -425,12 +387,9 @@ export default function App() {
       <AddRecordSheet
         initialItem={editor?.kind === 'record' ? editor.item : undefined}
         open={editor?.kind === 'record'}
-        mode={editor?.kind === 'record' ? editor.mode : 'tasks'}
+        mode={editor?.kind === 'record' ? editor.mode : 'recipes'}
         onClose={closeEditor}
         onSave={saveItem}
-        relatedRecordOptions={relatedRecordOptions}
-        defaultRelatedRecord={editor?.kind === 'record' ? editor.relatedRecord : undefined}
-        defaultTask={editor?.kind === 'record' ? editor.defaultTask : undefined}
       />
       <CookingRecordSheet
         open={editor?.kind === 'cooking'}
