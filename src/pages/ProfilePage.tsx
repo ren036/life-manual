@@ -11,10 +11,8 @@ interface Props {
 export function ProfilePage({ dark, onToggleTheme, settings }: Props) {
   return (
     <div className="profile-page">
-      <PageHeading title="设置" />
-      <div className="privacy-note">
-        记录只保存在当前设备。换设备或清理浏览器前，记得导出一份备份。
-      </div>
+      <PageHeading title="设置与数据" />
+      <h2 className="profile-section-title">外观</h2>
       <div className="profile-preferences">
         <Moon size={19} />
         <div>

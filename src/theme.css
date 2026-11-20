@@ -2,14 +2,15 @@
   color-scheme: light dark;
 }
 :root[data-mantine-color-scheme='light'] {
-  --app-frame: #eaedf2;
-  --app-bg: #f5f6f8;
-  --app-header: rgba(245, 246, 248, 0.97);
+  --app-frame: #f4f6fa;
+  --app-bg: #ffffff;
+  --app-header: rgba(255, 255, 255, 0.96);
+  --app-sidebar: #f5f7fb;
   --app-surface: #ffffff;
-  --app-surface-soft: #eef1f5;
-  --app-ink: #1c2534;
-  --app-muted: #5e6b7e;
-  --app-line: #e1e6ee;
+  --app-surface-soft: #f5f7fa;
+  --app-ink: #253047;
+  --app-muted: #6c778b;
+  --app-line: #e9edf3;
   --app-accent: #2856c9;
   --app-accent-soft: #eaf0ff;
   --app-on-accent: #ffffff;
@@ -21,14 +22,15 @@
   --app-recipe-cover-line: #e7ddce;
   --app-recipe-cover-ink: #423226;
   --app-notes-hero: #2856c9;
-  --mantine-color-body: #f5f6f8;
-  --mantine-color-text: #1c2534;
-  --mantine-color-dimmed: #5e6b7e;
+  --mantine-color-body: #ffffff;
+  --mantine-color-text: #253047;
+  --mantine-color-dimmed: #6c778b;
 }
 :root[data-mantine-color-scheme='dark'] {
   --app-frame: #0b1018;
   --app-bg: #111722;
   --app-header: rgba(17, 23, 34, 0.97);
+  --app-sidebar: #151e2c;
   --app-surface: #1b2432;
   --app-surface-soft: #253143;
   --app-ink: #edf2fa;

@@ -8,7 +8,7 @@ import {
   useMantineColorScheme,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { ArrowLeft, BookOpen, Pencil, Search, Settings } from 'lucide-react';
+import { ArrowLeft, BookOpen, HardDrive, Pencil, Search, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { matchPath, Navigate, useLocation, useNavigate, useRoutes } from 'react-router';
 import { AddRecordSheet } from './components/AddRecordSheet';
@@ -300,7 +300,12 @@ export default function App() {
   };
   return (
     <div className="app-shell">
-      <BottomNav active={tab} onChange={setTab} onSearch={openSearch} />
+      <BottomNav
+        active={tab}
+        onChange={setTab}
+        onSearch={openSearch}
+        counts={{ recipes: recipes.length, documents: documents.length, notes: notes.length }}
+      />
       <div className="app-workspace">
         <header className={'app-topbar' + (isDetail ? '' : ' app-topbar--main')}>
           {isDetail ? (
@@ -340,11 +345,32 @@ export default function App() {
             </div>
           ) : (
             <>
+              <div className="topbar-breadcrumb">
+                <span>我的手册</span>
+                <span aria-hidden="true">/</span>
+                <strong>
+                  {
+                    {
+                      recipes: '菜谱',
+                      documents: '资料',
+                      notes: '随记',
+                      records: '全部记录',
+                      profile: '设置与数据',
+                      tasks: '历史待办',
+                      home: '菜谱',
+                    }[tab]
+                  }
+                </strong>
+              </div>
               <button type="button" className="topbar-brand" onClick={() => setTab('home')}>
                 <BookOpen size={21} strokeWidth={1.6} />
                 生活手册
               </button>
               <Group gap={0}>
+                <span className="topbar-local">
+                  <HardDrive size={14} aria-hidden="true" />
+                  本机保存
+                </span>
                 <ActionIcon
                   size={44}
                   color="gray"

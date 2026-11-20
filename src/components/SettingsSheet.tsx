@@ -101,7 +101,7 @@ export function SettingsSheet({
   }: {
     icon: ReactNode;
     title: string;
-    description: string;
+    description?: string;
     onClick: () => void;
     color?: string;
   }) => (
@@ -115,9 +115,11 @@ export function SettingsSheet({
             <Text c={color === 'red' ? 'red' : undefined} fw={650} size="sm">
               {title}
             </Text>
-            <Text c="dimmed" size="xs">
-              {description}
-            </Text>
+            {description && (
+              <Text c="dimmed" size="xs">
+                {description}
+              </Text>
+            )}
           </Stack>
         </Group>
       </Paper>
@@ -125,9 +127,6 @@ export function SettingsSheet({
   );
   const content = (
     <Stack className="settings-content" gap="sm">
-      <Text c="dimmed" size="xs">
-        数据只保存在当前设备
-      </Text>
       <Paper withBorder radius="lg" p="md">
         <Group gap="sm" mb="sm">
           <ThemeIcon variant="light" radius="xl">
@@ -145,17 +144,12 @@ export function SettingsSheet({
         <Progress value={percent} radius="xl" aria-label={`已使用 ${percent}%`} />
       </Paper>
       {installAvailable && (
-        <Action
-          icon={<MonitorDown size={18} />}
-          title="安装到主屏幕"
-          description="像普通应用一样快速打开"
-          onClick={onInstall}
-        />
+        <Action icon={<MonitorDown size={18} />} title="安装到主屏幕" onClick={onInstall} />
       )}
       <Action
         icon={<ShieldCheck size={18} />}
         title="持久化存储"
-        description={persistent ? '已启用，浏览器会尽量保留数据' : '降低浏览器自动清理数据的可能'}
+        description={persistent ? '已启用' : '未启用'}
         onClick={requestPersistence}
       />
       <Action
@@ -164,16 +158,11 @@ export function SettingsSheet({
         description={
           lastBackupAt
             ? `上次备份：${new Date(lastBackupAt).toLocaleDateString('zh-CN')}`
-            : '尚未备份；包含记录、待办和附件'
+            : '尚未备份'
         }
         onClick={onExport}
       />
-      <Action
-        icon={<Tags size={18} />}
-        title="批量整理"
-        description="统一分类并为多条内容追加标签"
-        onClick={onOpenOrganize}
-      />
+      <Action icon={<Tags size={18} />} title="批量整理" onClick={onOpenOrganize} />
       <Action
         icon={<Trash2 size={18} />}
         title="回收站"
@@ -199,9 +188,6 @@ export function SettingsSheet({
                 <Stack gap={0}>
                   <Text fw={650} size="sm">
                     从备份恢复
-                  </Text>
-                  <Text c="dimmed" size="xs">
-                    支持合并或覆盖，失败会自动回滚
                   </Text>
                 </Stack>
               </Group>

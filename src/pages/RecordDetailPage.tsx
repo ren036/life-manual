@@ -307,11 +307,6 @@ export function RecordDetailPage({
           </Stack>
         </DetailSection>
       )}
-      {!description && !steps.length && !attachments.length && !cookingRecords.length && (
-        <Text ta="center" c="dimmed" py="xl">
-          这条记录还没有更多说明。
-        </Text>
-      )}
     </Stack>
   );
 }
