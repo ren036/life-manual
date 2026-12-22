@@ -1,0 +1,1123 @@
+/* Illustrated handbooks */
+:root {
+  --spread: 1160px;
+  --edge: clamp(24px, 5vw, 86px);
+  --tomato: #e54525;
+  --card-shadow: 0 3px 7px #472a1010;
+}
+.site-header {
+  background: var(--app-surface);
+  border-bottom: 1px solid var(--app-line);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+.site-header-inner,
+.app-shell .app-page {
+  max-width: calc(var(--spread) + var(--edge) * 2);
+  margin-inline: auto;
+  padding-inline: var(--edge);
+  width: 100%;
+}
+.site-header-inner {
+  height: 80px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 24px;
+}
+.site-header button,
+.idea-heading button,
+.idea-card,
+.market-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: var(--app-ink);
+  padding: 0;
+  gap: 9px;
+  transition:
+    color 0.16s,
+    background-color 0.16s,
+    transform 0.16s;
+}
+.header-start {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.site-header .header-back {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--app-surface);
+  border: 1px solid var(--app-line);
+}
+.masthead {
+  font-size: 22px;
+  letter-spacing: 0.02em;
+  font-weight: 850;
+  white-space: nowrap;
+}
+.masthead img {
+  width: 43px;
+  height: 43px;
+}
+.main-links,
+.site-tools {
+  display: flex;
+  align-items: center;
+}
+.main-links {
+  gap: 12px;
+}
+.main-links button {
+  height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+  padding: 0 21px;
+  border-radius: 24px;
+  color: var(--app-muted);
+}
+.main-links button[aria-current],
+.site-tools button[aria-current] {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
+.site-tools {
+  justify-self: end;
+  gap: 14px;
+}
+.site-tools button {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.site-tools button:first-child {
+  width: auto;
+  font-size: 14px;
+  color: var(--app-muted);
+  background: var(--app-bg);
+  border: 1px solid var(--app-line);
+  border-radius: 25px;
+  padding-inline: 16px;
+}
+.site-tools i {
+  position: absolute;
+  right: 5px;
+  top: 6px;
+}
+.app-shell .app-page {
+  padding-top: 32px;
+  padding-bottom: 76px;
+}
+.app-shell .app-topbar {
+  position: static;
+  background: none;
+  backdrop-filter: none;
+  max-width: calc(924px + var(--edge) * 2);
+  margin: auto;
+  padding: 0 var(--edge);
+  height: 74px;
+  border: 0;
+}
+.app-shell .app-page.detail-page {
+  max-width: calc(924px + var(--edge) * 2);
+  padding-top: 0;
+}
+.app-page .page-heading h1 {
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+.book-cover[data-illustrated] {
+  --paper: #ffedb5;
+  --rule: #d99a361c;
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(var(--rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--rule) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: center;
+  border-radius: 26px;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: clamp(225px, 22vw, 276px);
+  padding: 34px clamp(32px, 4vw, 60px);
+  margin-bottom: 32px;
+  color: #30241c;
+}
+[data-collection='document'] .book-cover {
+  --paper: #d5eee7;
+  --rule: #608d871b;
+}
+[data-collection='note'] .book-cover {
+  --paper: #ffe0d9;
+  --rule: #b9655317;
+}
+.book-cover[data-illustrated] .page-heading {
+  align-items: start;
+  flex-direction: column;
+  margin: 0;
+  gap: 24px;
+}
+.book-cover[data-illustrated] h1 {
+  font-size: clamp(36px, 3.5vw, 48px);
+  color: #2e241f;
+  line-height: 1.24;
+  position: relative;
+  letter-spacing: 0.015em;
+}
+.book-cover[data-illustrated] h1:after {
+  content: '';
+  position: absolute;
+  top: -10px;
+  right: -33px;
+  width: 32px;
+  height: 32px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath stroke='%23ef522d' stroke-width='4.5' stroke-linecap='round' d='M5 13 8 4m5 15 10-11m-4 18 10-2'/%3E%3C/svg%3E")
+    center/contain no-repeat;
+}
+.book-cover .page-description {
+  color: #685139;
+  text-wrap: balance;
+  font-size: 16px;
+  margin: 9px 0 0;
+  line-height: 1.6;
+}
+.book-art {
+  position: absolute;
+  z-index: -1;
+  width: 51%;
+  max-height: 97%;
+  object-fit: contain;
+  object-position: center bottom;
+  right: 3%;
+  bottom: -1.5%;
+  pointer-events: none;
+}
+[data-collection='note'] .book-art,
+[data-collection='document'] .book-art {
+  bottom: -4%;
+  width: 47%;
+  right: 6%;
+}
+.book-cover .library-heading-actions {
+  display: flex;
+  gap: 12px;
+}
+.book-cover .library-heading-actions .library-add,
+.market-button {
+  min-height: 47px;
+  border-radius: 25px;
+  font-size: 16px;
+  font-weight: 650;
+  white-space: nowrap;
+  padding-inline: 23px;
+  box-shadow: 0 2px 2px #4829160d;
+}
+.book-cover .library-heading-actions .library-add {
+  order: -1;
+  background: var(--tomato);
+  color: white;
+  border: 0;
+}
+.market-button {
+  background: #fffdf7;
+  border: 1px solid #4c2f161a;
+  color: #362b20;
+}
+.market-button:disabled {
+  opacity: 0.65;
+}
+.inspiration {
+  margin-top: 36px;
+}
+.idea-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 18px;
+}
+.idea-actions {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 3vw, 24px);
+}
+.idea-heading h2 {
+  font-size: 24px;
+  font-weight: 800;
+  margin: 0;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  letter-spacing: 0.015em;
+}
+.idea-heading h2 svg {
+  width: 30px;
+}
+.idea-heading button,
+.library-viewbar .pick-recipe {
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 44px;
+  color: var(--app-accent);
+  gap: 7px;
+}
+.dish-grid,
+.app-page .recipe-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 22px;
+}
+.idea-card,
+.app-page .recipe-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 0 0 17px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--app-surface);
+  text-align: left;
+  box-shadow: var(--card-shadow);
+  gap: 0;
+  border: 1px solid var(--app-line);
+  transition:
+    box-shadow 0.2s,
+    transform 0.2s;
+}
+.dish-cover,
+.app-page .recipe-entry-image {
+  display: block;
+  aspect-ratio: 1.42;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 0;
+  position: relative;
+}
+.dish-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dish-name,
+.app-page .recipe-entry-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 15px 17px 0;
+  font-weight: 750;
+  font-size: 18px;
+  line-height: 1.45;
+  color: var(--app-ink);
+}
+.app-page .recipe-entry-title {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dish-name > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dish-name svg {
+  flex: none;
+  color: var(--app-muted);
+}
+.dish-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--app-muted);
+  padding: 10px 17px 0;
+  font-size: 13px;
+}
+.dish-meta > span {
+  display: block;
+  white-space: nowrap;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 7px;
+  background: var(--app-surface-soft);
+  padding: 3px 9px;
+  margin-right: 6px;
+  color: var(--app-muted);
+}
+.recipe-entry .match-excerpt {
+  margin-inline: 12px;
+}
+.recipe-entry .recipe-entry-favorite {
+  color: var(--tomato);
+}
+.idea-preview > img {
+  width: 100%;
+  max-height: 290px;
+  object-fit: cover;
+  border-radius: 20px;
+}
+.idea-save {
+  position: sticky;
+  bottom: 0;
+  background: var(--app-bg);
+  padding-block: 12px max(10px, env(safe-area-inset-bottom));
+}
+.idea-step {
+  display: flex;
+  gap: 14px;
+  line-height: 1.8;
+}
+.idea-step strong {
+  border-radius: 50%;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  flex: none;
+  width: 29px;
+  height: 29px;
+  text-align: center;
+}
+.app-page .library-controls {
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.library-controls .library-search input,
+.library-controls .library-filter {
+  border-radius: 25px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+}
+.app-page .library-viewbar {
+  border: 0;
+}
+.library-viewbar .library-tabs,
+.app-page .scope-tabs {
+  gap: 6px;
+  align-items: center;
+  border: 0;
+}
+.app-page .library-tabs button,
+.app-page .scope-tabs + .library-viewbar .library-tabs button {
+  padding: 0 16px;
+  border: 0;
+  border-radius: 25px;
+  min-height: 40px;
+  color: var(--app-muted);
+  font-weight: 550;
+}
+.app-page .library-tabs button[aria-pressed='true'],
+.app-page .scope-tabs + .library-viewbar .library-tabs button[aria-pressed='true'] {
+  color: var(--app-surface);
+  background: var(--app-ink);
+}
+.app-page .library-active-filter button,
+.app-page .shopping-resume,
+.app-page .review-link {
+  border-radius: 24px;
+}
+.app-page .record-list {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+}
+.app-page .record-row {
+  background: var(--app-surface);
+  border: 1px solid var(--app-line);
+  padding: 22px;
+  border-radius: 20px;
+  box-shadow: 0 2px 5px #38170005;
+}
+[data-collection='document'] .record-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.app-page .record-row .record-title {
+  font-weight: 700;
+  font-size: 18px;
+}
+.app-page .record-row .record-symbol {
+  border-radius: 16px;
+  background: #d5eee7;
+  color: #20695d;
+}
+.app-page .record-row[data-saved] .record-symbol,
+.record-row .record-symbol[data-saved] {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
+.app-page .record-row .journal-date strong {
+  color: var(--app-accent);
+  font-size: 30px;
+  font-weight: 800;
+}
+.app-page .record-row .journal-date {
+  border: none;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  border-radius: 15px;
+  padding: 10px;
+  min-width: 62px;
+  align-items: center;
+}
+.app-page .record-row--note .record-title {
+  font-family: var(--app-heading);
+}
+.app-page .collection-empty {
+  margin-top: 24px;
+  background: var(--app-surface);
+  border-radius: 22px;
+  padding: 28px;
+  border: 1px dashed var(--app-line);
+}
+.app-page .collection-empty svg.library-illustration {
+  width: 151px;
+  height: 105px;
+  margin-bottom: 12px;
+}
+.app-page .first-record {
+  width: 100%;
+  color: var(--app-ink);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 16px;
+  padding: 22px;
+}
+.first-record > span {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--app-muted);
+  line-height: 1.65;
+  text-wrap: balance;
+  flex: 1;
+}
+.first-record strong {
+  font-size: 17px;
+  color: var(--app-ink);
+}
+.first-record svg:first-child {
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+  border-radius: 15px;
+  padding: 12px;
+}
+[data-collection='document'] .first-record svg:first-child {
+  color: #20695d;
+  background: #d5eee7;
+}
+.first-record:hover {
+  border-color: var(--app-accent);
+}
+.app-page .profile-page,
+.app-page .task-page {
+  max-width: 800px;
+  margin-inline: auto;
+}
+.app-page .profile-section-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+.app-page .profile-preferences,
+.app-page .settings-action > .mantine-Paper-root,
+.app-page .settings-content > .mantine-Paper-root,
+.detail-page .detail-section,
+.detail-page .note-detail {
+  background: var(--app-surface);
+  border: 1px solid var(--app-line);
+  border-radius: 18px;
+  padding: 22px;
+}
+.detail-page .detail-section {
+  margin-bottom: 18px;
+}
+.detail-page .detail-section h2 {
+  font-size: 21px;
+  font-weight: 750;
+}
+.detail-page .recipe-intro h1,
+.detail-page .note-detail h1 {
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+.detail-page .recipe-tools button,
+.detail-page .recipe-actions button {
+  border-radius: 25px;
+}
+.detail-page .detail-steps li > span {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  border-radius: 50%;
+}
+.detail-page .recipe-labels span {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  padding: 4px 10px;
+  border-radius: 9px;
+}
+.app-page .recipe-list .recipe-entry[aria-pressed='true'] {
+  border-color: var(--app-accent);
+  box-shadow: 0 0 0 2px var(--app-accent);
+}
+@media (hover: hover) {
+  .site-header button:hover,
+  .idea-heading button:hover {
+    color: var(--app-accent);
+  }
+  .idea-card:hover,
+  .app-page .recipe-entry:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 8px 24px #40230c18;
+  }
+  .book-cover .library-heading-actions .library-add:hover {
+    background: #cf391a;
+  }
+  .market-button:hover {
+    transform: translateY(-2px);
+  }
+  .app-page .record-row:hover {
+    border-color: var(--app-accent);
+  }
+}
+@media (min-width: 1000px) {
+  .library-browser:not(:has(.scope-tabs)):has(.library-viewbar) {
+    display: grid;
+    grid-template-columns: 1fr minmax(360px, 39%);
+    align-items: center;
+    gap: 0 22px;
+  }
+  .library-browser:not(:has(.scope-tabs)) > .library-controls {
+    grid-area: 1/2;
+    margin: 0;
+  }
+  .library-browser > .library-viewbar {
+    grid-area: 1/1;
+  }
+  .library-browser > :not(.library-controls, .library-viewbar) {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 1100px) {
+  .site-header-inner {
+    gap: 12px;
+  }
+  .main-links {
+    gap: 0;
+  }
+  .main-links button {
+    padding-inline: 16px;
+  }
+  .site-tools button:first-child {
+    width: 44px;
+    padding: 0;
+  }
+  .site-tools button span {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .dish-grid,
+  .app-page .recipe-list {
+    gap: 14px;
+  }
+  .dish-name,
+  .app-page .recipe-entry-title {
+    font-size: 16px;
+    padding-inline: 13px;
+  }
+  .dish-meta {
+    padding-inline: 13px;
+    font-size: 12px;
+  }
+  .book-cover .page-description {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --edge: 18px;
+  }
+  .site-header {
+    padding-top: env(safe-area-inset-top);
+    background: var(--app-bg);
+    border: 0;
+  }
+  .site-header-inner {
+    height: 64px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .site-tools {
+    gap: 2px;
+    margin-right: -7px;
+  }
+  .site-tools button:first-child {
+    background: none;
+    border: 0;
+    color: var(--app-ink);
+  }
+  .masthead {
+    font-size: 18px;
+    gap: 7px;
+  }
+  .masthead img {
+    width: 34px;
+    height: 34px;
+  }
+  .main-links {
+    position: fixed;
+    inset: auto 0 0;
+    display: flex;
+    justify-content: space-evenly;
+    background: var(--app-surface);
+    padding: 7px 12px calc(env(safe-area-inset-bottom) + 7px);
+    border-top: 1px solid var(--app-line);
+    z-index: 50;
+  }
+  .main-links button {
+    font-size: 12px;
+    gap: 3px;
+    height: 51px;
+    flex-direction: column;
+    width: 24%;
+    padding-inline: 0;
+    border-radius: 16px;
+  }
+  .main-links button[aria-current] {
+    background: none;
+  }
+  .main-links button[aria-current] svg {
+    background: var(--app-accent-soft);
+    box-sizing: content-box;
+    padding: 4px 18px;
+    border-radius: 17px;
+  }
+  .main-links button svg {
+    padding-block: 4px;
+    box-sizing: content-box;
+  }
+  .site-header[data-detail] {
+    height: 0;
+    border: 0;
+    padding: 0;
+  }
+  .site-header[data-detail] .header-start,
+  .site-header[data-detail] .site-tools {
+    display: none;
+  }
+  .site-header[data-detail] .site-header-inner {
+    height: 0;
+  }
+  .app-shell .app-topbar {
+    position: sticky;
+    top: 0;
+    background: var(--app-header);
+    padding-top: env(safe-area-inset-top);
+    height: calc(59px + env(safe-area-inset-top));
+    z-index: 20;
+    backdrop-filter: blur(10px);
+  }
+  .app-shell .app-page {
+    padding-block: 8px calc(94px + env(safe-area-inset-bottom));
+  }
+  .book-cover[data-illustrated] {
+    border-radius: 21px;
+    padding: 24px;
+    min-height: 190px;
+    margin-bottom: 22px;
+    background-size: 20px 20px;
+  }
+  .book-cover[data-illustrated] .page-heading {
+    gap: 17px;
+  }
+  .book-cover[data-illustrated] h1 {
+    font-size: 31px;
+  }
+  .book-cover[data-illustrated] h1:after {
+    width: 23px;
+    right: -24px;
+    top: -12px;
+  }
+  .book-cover .page-description {
+    font-size: 13px;
+    max-width: 42vw;
+    margin-top: 7px;
+  }
+  .book-art,
+  [data-collection='note'] .book-art,
+  [data-collection='document'] .book-art {
+    right: 0;
+    width: 53%;
+    bottom: -1%;
+  }
+  .book-cover .library-heading-actions .library-add,
+  .market-button {
+    min-height: 44px;
+    font-size: 14px;
+    padding-inline: 16px;
+  }
+  .book-cover .library-heading-actions {
+    gap: 8px;
+  }
+  .dish-grid,
+  .app-page .recipe-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 13px;
+  }
+  .inspiration {
+    margin-top: 20px;
+  }
+  .idea-heading {
+    margin-bottom: 10px;
+  }
+  .idea-heading h2 {
+    font-size: 20px;
+    gap: 6px;
+  }
+  .idea-heading h2 svg {
+    width: 24px;
+  }
+  .idea-heading button {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .idea-card,
+  .app-page .recipe-entry {
+    border-radius: 16px;
+    padding-bottom: 13px;
+  }
+  .dish-cover,
+  .app-page .recipe-entry-image {
+    aspect-ratio: 1.25;
+  }
+  .dish-name,
+  .app-page .recipe-entry-title {
+    font-size: 16px;
+    padding: 11px 12px 0;
+  }
+  .dish-name svg {
+    width: 16px;
+  }
+  .dish-meta {
+    font-size: 12px;
+    padding: 7px 12px 0;
+    gap: 4px;
+  }
+  .dish-meta > span {
+    padding: 2px 7px;
+    margin-right: 3px;
+  }
+  .app-page .library-controls {
+    margin-bottom: 10px;
+  }
+  .app-page .library-tabs button,
+  .app-page .scope-tabs + .library-viewbar .library-tabs button {
+    padding-inline: 12px;
+    min-height: 36px;
+    font-size: 14px;
+  }
+  .app-page .library-tabs {
+    gap: 2px;
+  }
+  .app-page .library-viewbar .pick-recipe {
+    font-size: 13px;
+    padding: 0;
+  }
+  .app-page .library-viewbar .library-tabs {
+    flex: 1;
+  }
+  .app-page .recipe-list {
+    padding-top: 14px;
+  }
+  .app-page .record-list {
+    gap: 12px;
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 14px;
+  }
+  .app-page .first-record {
+    gap: 12px;
+    padding: 18px 14px;
+  }
+  .first-record > span {
+    font-size: 13px;
+  }
+  .first-record strong {
+    font-size: 16px;
+  }
+  .app-page .record-row {
+    gap: 14px;
+    padding: 16px;
+  }
+  .app-page .record-row .record-title {
+    font-size: 16px;
+  }
+  .app-page .record-row .journal-date {
+    min-width: 50px;
+    padding: 7px;
+  }
+  .app-page .record-row .journal-date strong {
+    font-size: 23px;
+  }
+  .app-page .profile-preferences,
+  .app-page .settings-action > .mantine-Paper-root,
+  .app-page .settings-content > .mantine-Paper-root,
+  .detail-page .detail-section,
+  .detail-page .note-detail {
+    border-radius: 16px;
+    padding: 16px;
+  }
+  .detail-page .detail-section h2 {
+    font-size: 18px;
+  }
+}
+@media (max-width: 580px) {
+  .market-button {
+    width: 44px;
+    padding: 0;
+  }
+  .market-button span {
+    display: none;
+  }
+  .book-cover[data-illustrated] {
+    padding: 22px 18px;
+    min-height: 170px;
+  }
+  .book-art,
+  [data-collection='note'] .book-art,
+  [data-collection='document'] .book-art {
+    width: 55%;
+    max-width: none;
+    bottom: 7%;
+    right: 0;
+  }
+  [data-collection='recipe'] .book-art {
+    width: 66%;
+    right: -12%;
+    bottom: -1%;
+  }
+  .book-cover[data-illustrated] h1 {
+    font-size: 28px;
+  }
+  .book-cover .page-description {
+    max-width: 39vw;
+    font-size: 12px;
+    line-height: 1.65;
+  }
+  .book-cover .library-heading-actions .library-add {
+    padding-inline: 14px;
+  }
+  .app-page .library-viewbar .library-tabs button {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 370px) {
+  :root {
+    --edge: 13px;
+  }
+  .dish-grid,
+  .app-page .recipe-list {
+    gap: 12px 10px;
+  }
+  .dish-name,
+  .app-page .recipe-entry-title {
+    font-size: 15px;
+    padding-inline: 9px;
+  }
+  .idea-actions {
+    gap: 10px;
+  }
+  .idea-actions button {
+    font-size: 12px;
+  }
+  .dish-meta {
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+  .dish-meta > span {
+    padding-inline: 4px;
+  }
+  .book-cover[data-illustrated] {
+    padding-inline: 14px;
+  }
+  [data-collection='recipe'] .book-art {
+    width: 61%;
+    right: -12%;
+  }
+  .book-cover .library-heading-actions .library-add {
+    padding-inline: 10px;
+  }
+  .app-page .library-viewbar .library-tabs button {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+}
+[data-mantine-color-scheme='dark'] .book-cover[data-illustrated] {
+  --paper: #483426;
+  --rule: #ffce7f0b;
+}
+[data-mantine-color-scheme='dark'] [data-collection='document'] .book-cover[data-illustrated] {
+  --paper: #203d36;
+}
+[data-mantine-color-scheme='dark'] [data-collection='note'] .book-cover[data-illustrated] {
+  --paper: #482f36;
+}
+[data-mantine-color-scheme='dark'] .book-cover[data-illustrated] h1 {
+  color: var(--app-ink);
+}
+[data-mantine-color-scheme='dark'] .book-cover .page-description {
+  color: #eadaca;
+}
+@media (prefers-reduced-motion: reduce) {
+  .idea-card,
+  .app-page .recipe-entry,
+  .site-header button,
+  .market-button {
+    transition: none;
+    transform: none;
+  }
+}
+
+.recent-searches,
+.recent-searches > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.recent-searches {
+  color: var(--app-muted);
+  margin-bottom: 10px;
+}
+.recent-searches > svg {
+  flex: none;
+}
+.recent-searches > div {
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.recent-searches button {
+  border: none;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 13px;
+  min-height: 36px;
+}
+.recent-searches > div button {
+  border-radius: 24px;
+  padding-inline: 13px;
+  background: var(--app-surface);
+  border: 1px solid var(--app-line);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: none;
+}
+.recent-searches button:hover {
+  color: var(--app-accent);
+}
+
+.offline-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 650;
+  color: inherit;
+  border: 0;
+  width: 100%;
+  background: none;
+  padding: 0;
+  min-height: 40px;
+  cursor: pointer;
+}
+.offline-toggle svg:first-child {
+  color: var(--app-accent);
+}
+.offline-toggle svg:last-child {
+  margin-left: auto;
+  color: var(--app-muted);
+}
+.offline-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+
+/* Keep the iPhone system gesture areas free, including after rotation. */
+@media (pointer: coarse), (max-width: 760px) {
+  .site-header-inner,
+  .app-shell .app-page {
+    padding-left: max(var(--edge), env(safe-area-inset-left));
+    padding-right: max(var(--edge), env(safe-area-inset-right));
+  }
+  .mantine-Drawer-inner {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-top: env(safe-area-inset-top);
+  }
+  .app-shell .gallery-top {
+    right: max(16px, env(safe-area-inset-right));
+  }
+  .app-shell input:not([type='checkbox']):not([type='radio']),
+  .app-shell textarea,
+  .mantine-Drawer-body input:not([type='checkbox']):not([type='radio']),
+  .mantine-Drawer-body textarea,
+  .mantine-Modal-body input:not([type='checkbox']):not([type='radio']),
+  .mantine-Modal-body textarea,
+  .mantine-Modal-body select {
+    font-size: max(16px, 1rem);
+  }
+  .app-shell .main-links,
+  .mantine-Drawer-header,
+  .mantine-Modal-header {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .topic-scroll,
+  .library-tabs {
+    overscroll-behavior-inline: contain;
+  }
+}
+@media (max-width: 760px) {
+  .main-links {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+}
+@media (pointer: coarse) and (min-width: 761px) and (max-height: 520px) {
+  .site-header {
+    padding-top: env(safe-area-inset-top);
+  }
+  .site-header-inner {
+    height: 58px;
+    gap: 8px;
+  }
+  .site-tools button:first-child span {
+    display: none;
+  }
+  .site-tools button:first-child {
+    min-width: 44px;
+    padding-inline: 0;
+  }
+  .app-shell .app-page {
+    padding-bottom: calc(32px + env(safe-area-inset-bottom));
+  }
+  .main-links button {
+    padding-inline: 10px;
+  }
+}

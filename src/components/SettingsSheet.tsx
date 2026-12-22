@@ -1,5 +1,10 @@
+import { requestPersistentStorage } from '../standalone';
+import { OfflineResources } from './OfflineResources';
+import { StorageReport } from './StorageReport';
+import { formatBytes } from '../storage/usage';
+import { Drawer } from './BackLayers';
 import {
-  Drawer,
+  Button,
   FileButton,
   Group,
   Paper,
@@ -10,8 +15,8 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import {
+  ChevronRight,
   Archive,
-  Database,
   Download,
   HardDrive,
   MonitorDown,
@@ -20,7 +25,8 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { ReactNode, useEffect, useState } from 'react';
+import { daysFromDate, localDateKey } from '../dueDates';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 
 interface Props {
   open: boolean;
@@ -35,25 +41,14 @@ interface Props {
   trashCount: number;
   onOpenTrash: () => void;
   lastBackupAt?: number;
+  pendingBackup: number;
+  resolveBackup: (confirmed: boolean) => void;
+  backupOverdue: boolean;
+  exporting: boolean;
+  activity: string;
   onOpenOrganize: () => void;
   onClearData: () => void;
 }
-function formatBytes(value = 0) {
-  return value < 1024 * 1024
-    ? `${Math.max(0, Math.round(value / 1024))} KB`
-    : `${(value / 1024 / 1024).toFixed(1)} MB`;
-}
-function formatDeploymentTime(value: string) {
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(value));
-}
-
 export function SettingsSheet({
   open,
   embedded = false,
@@ -67,46 +62,74 @@ export function SettingsSheet({
   trashCount,
   onOpenTrash,
   lastBackupAt,
+  pendingBackup,
+  resolveBackup,
+  backupOverdue,
+  exporting,
+  activity,
   onOpenOrganize,
   onClearData,
 }: Props) {
-  const [usage, setUsage] = useState(0);
+  const resetFile = useRef<() => void>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [cleaned, setCleaned] = useState(0);
+  const [usage, setUsage] = useState<number>();
   const [quota, setQuota] = useState(0);
   const [persistent, setPersistent] = useState(false);
   const [message, setMessage] = useState('');
   useEffect(() => {
     if (!open) return;
-    navigator.storage?.estimate().then((estimate) => {
-      setUsage(estimate.usage || 0);
-      setQuota(estimate.quota || 0);
-    });
-    navigator.storage?.persisted?.().then(setPersistent);
-  }, [open]);
+    const update = (event: Event) => setPersistent((event as CustomEvent<boolean>).detail);
+    window.addEventListener('life-manual:persistence', update);
+    navigator.storage
+      ?.estimate?.()
+      .then((estimate) => {
+        setUsage(estimate.usage || 0);
+        setQuota(estimate.quota || 0);
+      })
+      .catch(() => setUsage(undefined));
+    navigator.storage
+      ?.persisted?.()
+      .then(setPersistent)
+      .catch(() => setPersistent(false));
+    return () => window.removeEventListener('life-manual:persistence', update);
+  }, [open, trashCount, expanded, cleaned]);
   async function requestPersistence() {
     if (!navigator.storage?.persist) {
       setMessage('当前浏览器不支持持久化存储申请');
       return;
     }
-    const granted = await navigator.storage.persist();
+    const granted = await requestPersistentStorage().catch(() => false);
     setPersistent(granted);
     setMessage(granted ? '已启用持久化存储' : '浏览器暂未授予持久化存储');
   }
-  const percent = quota ? Math.min(100, Math.round((usage / quota) * 100)) : 0;
+  const daysSinceExport = lastBackupAt
+    ? daysFromDate(localDateKey(), localDateKey(new Date(lastBackupAt)))
+    : undefined;
+  const percent = quota ? Math.min(100, Math.round(((usage ?? 0) / quota) * 100)) : 0;
   const Action = ({
     icon,
     title,
     description,
     onClick,
-    color = 'blue',
+    color = 'pine',
+    disabled,
   }: {
     icon: ReactNode;
     title: string;
     description?: string;
     onClick: () => void;
     color?: string;
+    disabled?: boolean;
   }) => (
-    <UnstyledButton className="settings-action" w="100%" onClick={onClick}>
-      <Paper withBorder radius="md" p="sm">
+    <UnstyledButton
+      className="settings-action"
+      data-tone={color}
+      w="100%"
+      onClick={onClick}
+      disabled={disabled}
+    >
+      <Paper withBorder radius="md">
         <Group wrap="nowrap">
           <ThemeIcon color={color} variant="light" radius="xl">
             {icon}
@@ -121,13 +144,14 @@ export function SettingsSheet({
               </Text>
             )}
           </Stack>
+          <ChevronRight className="settings-arrow" aria-hidden="true" size={17} />
         </Group>
       </Paper>
     </UnstyledButton>
   );
   const content = (
     <Stack className="settings-content" gap="sm">
-      <Paper withBorder radius="lg" p="md">
+      <Paper withBorder radius="lg">
         <Group gap="sm" mb="sm">
           <ThemeIcon variant="light" radius="xl">
             <HardDrive size={18} />
@@ -137,12 +161,23 @@ export function SettingsSheet({
               本机存储
             </Text>
             <Text c="dimmed" size="xs">
-              已用 {formatBytes(usage)} / 可用额度 {formatBytes(quota)}
+              {usage === undefined ? '浏览器未提供用量' : '已用 ' + formatBytes(usage)}
+              {quota ? ' / 总额度 ' + formatBytes(quota) : ''}
             </Text>
           </Stack>
         </Group>
-        <Progress value={percent} radius="xl" aria-label={`已使用 ${percent}%`} />
+        {!!quota && <Progress value={percent} radius="xl" aria-label={`已使用 ${percent}%`} />}
+        <UnstyledButton
+          className="storage-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          附件占用分析
+          <ChevronRight size={16} />
+        </UnstyledButton>
+        {expanded && <StorageReport onClean={() => setCleaned((n) => n + 1)} key={trashCount} />}
       </Paper>
+      <OfflineResources />
       {installAvailable && (
         <Action icon={<MonitorDown size={18} />} title="安装到主屏幕" onClick={onInstall} />
       )}
@@ -152,21 +187,80 @@ export function SettingsSheet({
         description={persistent ? '已启用' : '未启用'}
         onClick={requestPersistence}
       />
+      {message && (
+        <Text c="pine" size="sm" role="status">
+          {message}
+        </Text>
+      )}
+      <h2 className="profile-section-title">备份与恢复</h2>
+      {backupOverdue && !pendingBackup && (
+        <Text size="sm" fw={600} mt="md" role="status">
+          {lastBackupAt
+            ? '最近 30 天未确认备份，建议现在备份。'
+            : '尚未确认过完整备份，建议将备份文件存到设备之外。'}
+        </Text>
+      )}
       <Action
         icon={<Download size={18} />}
-        title="导出完整备份"
+        title={exporting ? '正在生成备份…' : '导出完整备份'}
+        disabled={!!activity}
+        color={backupOverdue ? 'orange' : 'pine'}
         description={
           lastBackupAt
-            ? `上次备份：${new Date(lastBackupAt).toLocaleDateString('zh-CN')}`
-            : '尚未备份'
+            ? `上次确认备份：${new Date(lastBackupAt).toLocaleDateString('zh-CN')}${daysSinceExport && daysSinceExport > 0 ? `（${daysSinceExport} 天前）` : ''}`
+            : '尚未确认备份'
         }
         onClick={onExport}
       />
+      {!!pendingBackup && (
+        <Paper withBorder radius="lg">
+          <Stack gap="xs">
+            <Text size="sm" fw={600}>
+              已发起下载，文件保存好了吗？
+            </Text>
+            <Text size="xs" c="dimmed">
+              {new Date(pendingBackup).toLocaleString('zh-CN')} · 确认后才会更新备份提醒。
+            </Text>
+            <Group grow>
+              <Button variant="default" onClick={() => resolveBackup(false)}>
+                未保存
+              </Button>
+              <Button onClick={() => resolveBackup(true)}>确认已保存</Button>
+            </Group>
+          </Stack>
+        </Paper>
+      )}
+      <FileButton
+        accept="application/json,.json"
+        resetRef={resetFile}
+        onChange={(file) => {
+          resetFile.current?.();
+          if (file) onImport(file);
+        }}
+      >
+        {({ onClick }) => (
+          <Action
+            icon={<Upload size={18} />}
+            title="从备份恢复"
+            disabled={!!activity}
+            onClick={onClick}
+          />
+        )}
+      </FileButton>
+      {activity && (
+        <Text size="sm" c="pine" role="status">
+          {activity}
+        </Text>
+      )}
+      <Text className="settings-hint" c="dimmed" size="xs" mt="xs" mb="sm">
+        备份包含已保存的记录、回收站和关联附件，不含编辑草稿及采购清单。换机前请将备份保存到其他位置。
+      </Text>
+      <h2 className="profile-section-title">整理与管理</h2>
       <Action icon={<Tags size={18} />} title="批量整理" onClick={onOpenOrganize} />
       <Action
         icon={<Trash2 size={18} />}
         title="回收站"
-        description={trashCount ? `${trashCount} 项内容将在 30 天后自动删除` : '回收站是空的'}
+        description={trashCount ? `${trashCount} 项内容，删除后保留 30 天` : '回收站是空的'}
         onClick={onOpenTrash}
       />
       {taskCount > 0 && (
@@ -177,24 +271,6 @@ export function SettingsSheet({
           onClick={onOpenTaskHistory}
         />
       )}
-      <FileButton accept="application/json,.json" onChange={(file) => file && onImport(file)}>
-        {(props) => (
-          <UnstyledButton {...props} className="settings-action" w="100%">
-            <Paper withBorder radius="md" p="sm">
-              <Group wrap="nowrap">
-                <ThemeIcon variant="light" radius="xl">
-                  <Upload size={18} />
-                </ThemeIcon>
-                <Stack gap={0}>
-                  <Text fw={650} size="sm">
-                    从备份恢复
-                  </Text>
-                </Stack>
-              </Group>
-            </Paper>
-          </UnstyledButton>
-        )}
-      </FileButton>
       <details className="danger-options">
         <summary>更多数据选项</summary>{' '}
         <Text c="red" size="xs" fw={700} mt="md">
@@ -205,20 +281,10 @@ export function SettingsSheet({
           title="清空全部数据"
           description="删除所有记录、附件和回收站内容"
           color="red"
+          disabled={!!activity}
           onClick={onClearData}
         />
-        <Group gap={7} align="flex-start" wrap="nowrap">
-          <Database size={16} />
-          <Text c="dimmed" size="xs">
-            清除浏览器网站数据仍会删除本机记录，请定期导出备份。
-          </Text>
-        </Group>
       </details>
-      {message && (
-        <Text c="blue" size="sm" role="status">
-          {message}
-        </Text>
-      )}
       <Text c="dimmed" size="xs" ta="center" pt="xs">
         生活手册 · v{__APP_VERSION__}
       </Text>

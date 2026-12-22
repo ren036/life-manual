@@ -1,5 +1,6 @@
-export type AppTab = 'home' | 'records' | 'tasks' | 'profile' | 'notes' | 'recipes' | 'documents';
-export type AddMode = 'recipes' | 'documents' | 'tasks';
+export type AppTab =
+  'camera' | 'home' | 'records' | 'tasks' | 'profile' | 'notes' | 'recipes' | 'documents';
+export type AddMode = 'recipes' | 'documents';
 
 export interface Attachment {
   id: string;
@@ -41,6 +42,7 @@ export interface Recipe extends RecordContent {
   ingredients: string[];
   category: string;
   favorite?: boolean;
+  coverId?: string;
   date: string;
   createdAt: number;
   attachmentName?: string;
@@ -107,7 +109,8 @@ export interface NoteEntry {
   title: string;
   content: string;
   mood: Mood;
-  audio?: Attachment;
+  audio?: Attachment & { seconds?: number };
+  photos?: Attachment[];
   createdAt: number;
   updatedAt?: number;
   deletedAt?: number;

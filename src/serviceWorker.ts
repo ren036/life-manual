@@ -13,6 +13,9 @@ function applyWaitingUpdate() {
 }
 
 function announceUpdate(worker: ServiceWorker) {
+  // WebKit may already report the first install as controller before statechange fires.
+  const current = navigator.serviceWorker.controller;
+  if (!current || current === worker || current.scriptURL === worker.scriptURL) return;
   waitingWorker = worker;
   updateListeners.forEach((listener) => listener(applyWaitingUpdate));
 }
@@ -47,7 +50,7 @@ async function latestDeploymentVersion() {
   }
 }
 
-async function checkForUpdate() {
+export async function checkForUpdate() {
   const deployedAt = await latestDeploymentVersion();
   const registration = await navigator.serviceWorker.register(
     `/service-worker.js?v=${encodeURIComponent(deployedAt)}`,
@@ -81,7 +84,7 @@ export function registerServiceWorker() {
     window.location.reload();
   });
 
-  window.addEventListener('load', () => {
-    void checkForUpdate().catch(() => undefined);
-  });
+  const check = () => void checkForUpdate().catch(() => undefined);
+  window.addEventListener('load', check);
+  window.addEventListener('online', check);
 }

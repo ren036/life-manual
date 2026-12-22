@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
-import { bulkUpdateItems, loadAppData, loadTrash } from '../storage/database';
-import { errorToast, toast } from '../toast';
-import type { AddMode, AppData, TrashEntry } from '../types';
+import { watchChanges } from '../storage/changes';
+import { resetPageState } from './usePageState';
+import { clearThumbnails } from '../thumbnails';
+import { planOrganization } from '../categories';
+import { useEffect, useState, useRef } from 'react';
+import { bulkUpdateItems, loadAppData } from '../storage/database';
+import { toast } from '../toast';
+import type { AddMode, AppData, TrashEntry, Recipe, DocumentItem, NoteEntry } from '../types';
 
-const ONBOARDING_KEY = 'life-manual-onboarding-v1';
-type Data = AppData & { trashItems: TrashEntry[] };
+type Data = AppData & { trashItems: TrashEntry[]; epoch: string | null };
 
 export function useAppData() {
   const [data, setData] = useState<Data>({
+    epoch: null,
     recipes: [],
     documents: [],
     tasks: [],
@@ -15,35 +19,53 @@ export function useAppData() {
     trashItems: [],
   });
   const [loading, setLoading] = useState(true);
-  const [onboardingOpen, setOnboardingOpen] = useState(
-    () => localStorage.getItem(ONBOARDING_KEY) !== 'done',
-  );
-
+  const [loadError, setLoadError] = useState(false);
+  const request = useRef(0);
   async function refresh() {
-    const [records, trashItems] = await Promise.all([loadAppData(), loadTrash()]);
-    setData({ ...records, trashItems });
+    const id = ++request.current;
+    try {
+      const next = await loadAppData();
+      if (id !== request.current) return;
+      setData(next);
+      setLoadError(false);
+    } catch (error) {
+      if (id === request.current) setLoadError(true);
+      throw error;
+    } finally {
+      if (id === request.current) setLoading(false);
+    }
+  }
+  function retry() {
+    setLoading(true);
+    void refresh().catch(() => {});
+  }
+
+  function saved(item: Recipe | DocumentItem | NoteEntry) {
+    const replace = <T extends { id: string }>(items: T[], next: T) => {
+      const index = items.findIndex((row) => row.id === next.id);
+      if (index < 0) return [next, ...items];
+      const result = items.slice();
+      result[index] = next;
+      return result;
+    };
+    setData((current) => {
+      if ('ingredients' in item) return { ...current, recipes: replace(current.recipes, item) };
+      if ('description' in item) return { ...current, documents: replace(current.documents, item) };
+      return { ...current, notes: replace(current.notes, item) };
+    });
   }
 
   useEffect(() => {
-    if (onboardingOpen) {
-      setLoading(false);
-      return;
-    }
-    void refresh()
-      .catch(() => errorToast('读取记录失败，请重试'))
-      .finally(() => setLoading(false));
+    retry();
+    return watchChanges((kind) => {
+      if (kind === 'shopping') return;
+      if (kind === 'reset') {
+        resetPageState();
+        clearThumbnails();
+        retry();
+      } else void refresh().catch(() => {});
+    });
   }, []);
-
-  async function completeOnboarding() {
-    setLoading(true);
-    try {
-      await refresh();
-      localStorage.setItem(ONBOARDING_KEY, 'done');
-      setOnboardingOpen(false);
-    } finally {
-      setLoading(false);
-    }
-  }
 
   async function organizeItems(
     mode: AddMode,
@@ -52,19 +74,24 @@ export function useAppData() {
     tags: string[] = [],
   ) {
     const selected = new Set(ids);
-    const updated = data[mode]
-      .filter((item) => selected.has(item.id))
-      .map((item) => ({
-        ...item,
-        category: category || item.category,
-        tags: [...new Set([...(item.tags || []), ...tags])].slice(0, 12),
-      }));
-    await bulkUpdateItems(mode, updated);
-    await refresh();
-    toast(`已整理 ${ids.length} 项内容`);
+    const items = data[mode].filter((item) => selected.has(item.id));
+    const plan = planOrganization(items, category, tags);
+    if (plan.length) {
+      try {
+        await bulkUpdateItems(
+          mode,
+          plan.map((entry) => entry.updated),
+          plan.map((entry) => entry.original),
+        );
+      } finally {
+        await refresh();
+      }
+    }
+    const skipped = selected.size - plan.length;
+    toast('已整理 ' + plan.length + ' 项' + (skipped ? '，跳过 ' + skipped + ' 项' : ''));
   }
 
-  return { ...data, loading, onboardingOpen, refresh, completeOnboarding, organizeItems };
+  return { ...data, loading, loadError, retry, refresh, saved, organizeItems };
 }
 
 export type AppStore = ReturnType<typeof useAppData>;

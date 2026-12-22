@@ -18,9 +18,9 @@ export function ProfilePage({ dark, onToggleTheme, settings }: Props) {
         <div>
           <strong>深色外观</strong>
         </div>
-        <Switch checked={dark} onChange={onToggleTheme} aria-label="深色外观" />
+        <Switch size="md" checked={dark} onChange={onToggleTheme} aria-label="深色外观" />
       </div>
-      <h2 className="profile-section-title">手册与数据</h2>
+      <h2 className="profile-section-title">设备与存储</h2>
       <SettingsSheet {...settings} open embedded onClose={() => {}} />
     </div>
   );

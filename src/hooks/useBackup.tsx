@@ -1,15 +1,22 @@
-import { Radio, Stack, Text } from '@mantine/core';
+import { isStandalone, protectStandaloneData } from '../standalone';
+import { clearPersonalPreferences } from '../preferences';
+import { resetPageState } from './usePageState';
+import { clearThumbnails } from '../thumbnails';
+import { Stack, Text } from '@mantine/core';
 import { modals } from '@mantine/modals';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isBackupOverdue } from '../dataSafety';
 import { localDateKey } from '../dueDates';
 import { clearAllData, exportBackup, importBackup, parseBackup } from '../storage/database';
-import type { ImportMode } from '../storage/database';
+import { readSnapshot } from '../storage/database';
+import { prepareTrash, groups, previewMerge, type ImportOptions } from '../storage/backupPlan';
+import { ImportPreview } from '../components/ImportPreview';
 import { errorToast, toast } from '../toast';
 import type { AppTab } from '../types';
 import type { AppStore } from './useAppData';
 
 const LAST_BACKUP_KEY = 'life-manual-last-backup-at';
+const PENDING_KEY = 'life-manual:pending-backup';
 const BACKUP_BASELINE_KEY = 'life-manual-backup-baseline';
 function backupBaseline() {
   const saved = Number(localStorage.getItem(BACKUP_BASELINE_KEY));
@@ -28,20 +35,83 @@ export function useBackup(
     const value = Number(localStorage.getItem(LAST_BACKUP_KEY));
     return Number.isFinite(value) && value > 0 ? value : undefined;
   });
+  const [pendingBackup, setPendingBackup] = useState(
+    () => Number(localStorage.getItem(PENDING_KEY)) || 0,
+  );
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key === PENDING_KEY) setPendingBackup(Number(event.newValue) || 0);
+      if (event.key === LAST_BACKUP_KEY) setLastBackupAt(Number(event.newValue) || undefined);
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+  function resolveBackup(confirmed: boolean) {
+    if (!pendingBackup || Number(localStorage.getItem(PENDING_KEY)) !== pendingBackup) return;
+    if (confirmed) {
+      localStorage.setItem(LAST_BACKUP_KEY, String(pendingBackup));
+      setLastBackupAt(pendingBackup);
+      toast('已确认备份文件保存成功');
+    }
+    localStorage.removeItem(PENDING_KEY);
+    setPendingBackup(0);
+  }
+  const [exporting, setExporting] = useState(false);
+  const [activity, setActivity] = useState('');
+  const progress = (verb: string) => (done: number, total: number) => {
+    if (done === total || done % Math.max(1, Math.ceil(total / 100)) === 0)
+      setActivity(verb + ' · ' + done + ' / ' + total);
+  };
+  const hasData = recipes.length + documents.length + tasks.length + notes.length > 0;
+  const [backupOverdue, setBackupOverdue] = useState(false);
+  useEffect(() => {
+    if (!hasData) {
+      setBackupOverdue(false);
+      return;
+    }
+    protectStandaloneData();
+    const reference = lastBackupAt ?? backupBaseline();
+    const update = () =>
+      setBackupOverdue(
+        !!pendingBackup || isBackupOverdue(reference, Date.now(), !lastBackupAt && isStandalone()),
+      );
+    update();
+    const timer = window.setInterval(update, 60 * 60 * 1000);
+    window.addEventListener('focus', update);
+    window.addEventListener('pageshow', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', update);
+      window.removeEventListener('pageshow', update);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [hasData, lastBackupAt, pendingBackup]);
+
   async function downloadBackup() {
-    const backup = await exportBackup();
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(backup)], { type: 'application/json' }),
-    );
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `生活手册备份-${localDateKey()}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-    const savedAt = Date.now();
-    localStorage.setItem(LAST_BACKUP_KEY, String(savedAt));
-    setLastBackupAt(savedAt);
-    toast('备份文件已下载');
+    if (exporting || activity) return;
+    setActivity('正在读取记录…');
+    setExporting(true);
+    try {
+      const backup = await exportBackup(progress('正在导出附件'));
+      const url = URL.createObjectURL(backup);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `生活手册备份-${localDateKey()}.json`;
+        link.click();
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+      const exportedAt = Date.now();
+      localStorage.setItem(PENDING_KEY, String(exportedAt));
+      setPendingBackup(exportedAt);
+    } catch (error) {
+      errorToast(error instanceof Error ? '导出失败：' + error.message : '备份导出失败，请重试');
+    } finally {
+      setExporting(false);
+      setActivity('');
+    }
   }
 
   function confirmClearAllData() {
@@ -50,7 +120,9 @@ export function useBackup(
       title: '清空全部数据？',
       children: (
         <Stack gap="xs">
-          <Text size="sm">所有菜谱、资料、待办、随记、附件和回收站内容都会被永久删除。</Text>
+          <Text size="sm">
+            所有记录、附件、草稿、采购清单、回收站内容、拍照收藏和搜索历史都会被永久删除。内置图库会保留。
+          </Text>
           <Text size="sm" c="red" fw={700}>
             此操作无法撤销，建议先导出完整备份。
           </Text>
@@ -61,6 +133,11 @@ export function useBackup(
       onConfirm: async () => {
         try {
           await clearAllData();
+          resetPageState();
+          clearThumbnails();
+          clearPersonalPreferences();
+          localStorage.removeItem(PENDING_KEY);
+          setPendingBackup(0);
           localStorage.removeItem(LAST_BACKUP_KEY);
           const nextBaseline = Date.now();
           localStorage.setItem(BACKUP_BASELINE_KEY, String(nextBaseline));
@@ -77,58 +154,90 @@ export function useBackup(
   }
 
   async function restoreBackup(file: File) {
+    if (activity) return;
+    setActivity('正在验证备份…');
     try {
       const backup = parseBackup(JSON.parse(await file.text()) as unknown);
-      let importMode: ImportMode = 'merge';
+      const snapshot = await readSnapshot(backup, progress('正在比对附件'));
+      const now = Date.now();
+      const options: ImportOptions = {
+        mode: 'merge',
+        choices: new Map(),
+        keepDrafts: false,
+        keepShopping: false,
+      };
       modals.openConfirmModal({
         centered: true,
         title: '选择导入方式',
         children: (
-          <Stack gap="md">
-            <Text size="sm">
-              已验证：{backup.recipes.length} 道菜谱、{backup.documents.length} 份资料、
-              {backup.tasks.length} 个待办、{backup.notes.length} 条随记、
-              {backup.attachments.length} 个附件。导入前会自动创建临时快照，失败时自动回滚。
-            </Text>
-            <Radio.Group
-              defaultValue="merge"
-              onChange={(value) => {
-                importMode = value as ImportMode;
-              }}
-            >
-              <Stack gap="xs">
-                <Radio value="merge" label="合并导入（保留本机其他数据，相同 ID 使用备份版本）" />
-                <Radio value="replace" label="覆盖导入（清空本机数据后恢复）" />
-              </Stack>
-            </Radio.Group>
-          </Stack>
+          <ImportPreview
+            backup={backup}
+            now={now}
+            localBackup={snapshot.backup}
+            options={options}
+          />
         ),
         labels: { confirm: '开始导入', cancel: '取消' },
-        confirmProps: { color: 'blue' },
+        confirmProps: { color: 'pine' },
         onConfirm: async () => {
           try {
-            await importBackup(backup, importMode);
+            setActivity('正在准备导入…');
+            const { backup: incoming, count } = prepareTrash(backup, now, !!options.renewExpired);
+            const preview = previewMerge(snapshot.backup, incoming);
+            const replace = options.mode === 'replace';
+            const total = groups.reduce((n, g) => n + incoming[g].length, 0);
+            if (replace && !total && count)
+              throw new Error('备份中仅有过期记录，请先勾选保留过期记录');
+            await importBackup(incoming, snapshot, options, progress('正在恢复附件'));
+            if (replace) resetPageState();
+            clearThumbnails();
             await refresh();
             setTab('home');
             closePanel();
-            toast(importMode === 'merge' ? '备份已合并导入' : '备份已覆盖恢复');
+            const choices = [...preview.conflicts.keys()].map(
+              (key) => options.choices.get(key) ?? 'local',
+            );
+            const added =
+              preview.added + (replace ? 0 : choices.filter((v) => v === 'both').length);
+            const changed = replace ? total - added : choices.filter((v) => v === 'backup').length;
+            const skipped = total - added - changed + (options.renewExpired ? 0 : count);
+            toast(
+              (replace ? '备份已覆盖恢复' : '备份已合并导入') +
+                ' · 新增 ' +
+                added +
+                ' 条，替换 ' +
+                changed +
+                ' 条，跳过 ' +
+                skipped +
+                ' 条',
+            );
           } catch (error) {
             errorToast(
               error instanceof Error ? `导入失败：${error.message}` : '导入失败，原数据已保留',
             );
+          } finally {
+            setActivity('');
           }
         },
       });
     } catch (error) {
       errorToast(
-        error instanceof Error ? `备份无效：${error.message}` : '备份文件无效，未做任何修改',
+        error instanceof Error ? `无法预览备份：${error.message}` : '备份文件无效，未做任何修改',
       );
+    } finally {
+      setActivity('');
     }
   }
 
-  const backupOverdue =
-    recipes.length + documents.length + tasks.length + notes.length > 0 &&
-    isBackupOverdue(lastBackupAt || backupBaseline());
-
-  return { lastBackupAt, backupOverdue, downloadBackup, restoreBackup, confirmClearAllData };
+  return {
+    activity,
+    lastBackupAt,
+    backupOverdue,
+    exporting,
+    downloadBackup,
+    pendingBackup,
+    resolveBackup,
+    restoreBackup,
+    confirmClearAllData,
+  };
 }

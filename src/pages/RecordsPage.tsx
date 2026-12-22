@@ -1,11 +1,21 @@
-import { ActionIcon, Button, Drawer, Menu, Radio, TextInput } from '@mantine/core';
+import { RecentSearches, useRecentSearches } from '../components/RecentSearches';
+import { useBackLayer } from '../hooks/useBackLayer';
+import { toggleFilter } from '../filters';
+import { JournalReview } from '../components/JournalReview';
+import { journalLabel, journalMatch } from '../journal';
+import { Drawer } from '../components/BackLayers';
+import { RecipeIdeas, type SaveIdea } from '../components/RecipeIdeas';
+import { RecipePicker } from '../components/RecipePicker';
+import { ActionIcon, Button, Radio, TextInput } from '@mantine/core';
 import {
-  ArrowDownWideNarrow,
+  CalendarClock,
+  FolderPlus,
+  PenLine,
+  ChevronRight,
   Check,
-  ChevronDown,
-  Ellipsis,
   Plus,
   Search,
+  Shuffle,
   ShoppingCart,
   SlidersHorizontal,
   X,
@@ -16,10 +26,21 @@ import { PageHeading } from '../components/PageHeading';
 import { RecipeCard } from '../components/RecipeCard';
 import { LibraryIllustration } from '../components/LibraryIllustration';
 import { RecordRow } from '../components/RecordRow';
+import { errorToast } from '../toast';
+import { useShoppingList } from '../hooks/useShoppingList';
 import { ShoppingListDrawer } from '../components/ShoppingListDrawer';
-import { daysFromDate } from '../dueDates';
+import { expiryGroup, dueSoon } from '../dueDates';
 import { usePageState } from '../hooks/usePageState';
-import { kindLabels, libraryKey, libraryRecords, recordText, type LibraryRecord } from '../library';
+import {
+  kindLabels,
+  libraryKey,
+  libraryRecords,
+  recordText,
+  searchTerms,
+  searchHits,
+  type SearchFocus,
+  type LibraryRecord,
+} from '../library';
 import type { AppData } from '../types';
 
 const collections = {
@@ -29,19 +50,19 @@ const collections = {
     empty: '暂无记录',
   },
   recipe: {
-    title: '菜谱',
-    search: '搜索菜名、食材',
+    title: '我的菜谱',
+    search: '搜索菜名、食材或做法',
     empty: '暂无菜谱',
     add: '记菜谱',
   },
   document: {
-    title: '资料',
-    search: '搜索资料',
+    title: '我的资料',
+    search: '搜索资料、文件名或识别文字',
     empty: '暂无资料',
     add: '存资料',
   },
   note: {
-    title: '随记',
+    title: '我的随记',
     search: '搜索随记',
     empty: '暂无随记',
     add: '写随记',
@@ -60,8 +81,11 @@ function filterOptions(kind: Kind, records: LibraryRecord[]): Option[] {
   }
   if (kind === 'all' || kind === 'document') {
     options.set('saved', kind === 'all' ? '重要与收藏' : '重要资料');
-    options.set('expiring', '30 天内到期与已过期');
+    options.set('week', '7 天内到期');
+    options.set('expiring', '30 天内到期');
+    options.set('expired', '已过期');
   }
+  if (kind === 'note') options.set('photos', '有照片的随记');
   const categories = new Map<string, string>();
   const tags = new Map<string, string>();
   for (const record of records) {
@@ -75,7 +99,9 @@ function filterOptions(kind: Kind, records: LibraryRecord[]): Option[] {
   return [...options, ...categories, ...tags].map(([value, label]) => ({ value, label }));
 }
 
-function matchesFilter(record: LibraryRecord, filter: string) {
+function matchesFilter(record: LibraryRecord, filter: string, today: string) {
+  if (journalLabel(filter))
+    return record.kind === 'note' && journalMatch(record.item, filter, today);
   switch (filter) {
     case 'all':
       return true;
@@ -83,12 +109,11 @@ function matchesFilter(record: LibraryRecord, filter: string) {
       return record.kind === 'document'
         ? record.item.important
         : record.kind === 'recipe' && record.item.favorite;
+    case 'week':
+      return record.kind === 'document' && dueSoon(record.item.expiryDate, today);
     case 'expiring':
-      return (
-        record.kind === 'document' &&
-        record.item.expiryDate &&
-        (daysFromDate(record.item.expiryDate) ?? 31) <= 30
-      );
+    case 'expired':
+      return record.kind === 'document' && expiryGroup(record.item.expiryDate, today) === filter;
     case 'special:favorite':
       return record.kind === 'recipe' && record.item.favorite;
     case 'special:cooked':
@@ -105,45 +130,87 @@ function matchesFilter(record: LibraryRecord, filter: string) {
 }
 
 interface Props {
+  onSaveIdea: SaveIdea;
+  today: string;
   data: Pick<AppData, 'recipes' | 'documents' | 'notes'>;
-  onOpen: (record: LibraryRecord) => void;
+  onOpen: (record: LibraryRecord, search?: SearchFocus) => void;
   onAdd: (kind: Kind) => void;
 }
 
-export function RecordsPage({ data, onOpen, onAdd }: Props) {
+function collectionSummary(kind: Kind, data: Props['data']) {
+  const { recipes, documents, notes } = data;
+  switch (kind) {
+    case 'recipe': {
+      if (!recipes.length) return '把喜欢的味道记下来。';
+      const count = recipes.reduce((n, item) => n + (item.cookingRecords?.length ?? 0), 0);
+      return `收录 ${recipes.length} 道菜谱，已下厨 ${count} 次`;
+    }
+    case 'document':
+      return documents.length ? `已收好 ${documents.length} 份资料` : '收好票据、证件和说明书。';
+    case 'note':
+      return notes.length ? `已写下 ${notes.length} 篇随记` : '留住今天的小事。';
+    case 'all':
+      return undefined;
+  }
+}
+
+export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
+  const history = useRecentSearches('records');
   const [params] = useSearchParams();
+  const weekCount = data.documents.filter((doc) => dueSoon(doc.expiryDate, today)).length;
+  const expiringCount = useMemo(
+    () => data.documents.filter((doc) => expiryGroup(doc.expiryDate, today) === 'expiring').length,
+    [data.documents, today],
+  );
   const { key: locationKey } = useLocation();
   const requested = params.get('type');
   const kind =
     requested === 'recipe' || requested === 'document' || requested === 'note' ? requested : 'all';
   const collection = collections[kind];
+  const [scope, setScope] = usePageState<Kind>('library:scope', 'all');
+  const global = kind === 'all';
+  const type = global ? scope : kind;
+  const filterKey = global ? 'search:' + scope : kind;
   const [queries, setQueries] = usePageState<Partial<Record<Kind, string>>>('library:queries', {});
-  const [sort, setSavedSort] = usePageState<Sort>('library:sort', 'recent');
-  const [filters, setFilters] = usePageState<Partial<Record<Kind, string>>>('library:filters', {});
-  const [recipeFilter, setRecipeFilter] = usePageState('recipes:filter', 'all');
+  const [sorts, setSorts] = usePageState<Partial<Record<Kind, Sort>>>('library:sorts', {});
+  const sort = sorts[kind] ?? 'recent';
+  const [filters, setFilters] = usePageState<Partial<Record<string, string[]>>>(
+    'library:facets',
+    {},
+  );
   const [limits, setLimits] = usePageState<Partial<Record<Kind, number>>>('library:limits', {});
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
-  const [selectedIds, setSelectedIds] = useState<string[] | null>(null);
-  const [shoppingOpen, setShoppingOpen] = useState(false);
+  const [selectingNow, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = usePageState<string[]>('shopping:selected', []);
+  const [picking, setPicking] = useState(false);
+  const shopping = useShoppingList();
   const input = useRef<HTMLInputElement>(null);
 
   const searchRequested = params.has('search');
   useEffect(() => {
-    if (searchRequested) input.current?.focus();
+    if (searchRequested && window.scrollY < 100) input.current?.focus({ preventScroll: true });
   }, [locationKey, searchRequested]);
 
   useEffect(() => {
-    setSelectedIds(null);
-    setShoppingOpen(false);
+    setPicking(false);
+    setSelecting(false);
+    shopping.setOpen(false);
     setFilterOpen(false);
   }, [kind]);
 
   const query = queries[kind] ?? '';
-  const filter = kind === 'recipe' ? recipeFilter : filters[kind] || 'all';
+  const active = useMemo(() => filters[filterKey] ?? [], [filters, filterKey]);
+  const byExpiry = active.some((v) => v === 'week' || v === 'expiring');
+  const selected = (v: string) => (v === 'all' ? !active.length : active.includes(v));
   const limit = limits[kind] ?? 40;
-  const selecting = kind === 'recipe' && selectedIds !== null;
-  const narrowed = !!query.trim() || filter !== 'all';
+  const selecting = kind === 'recipe' && selectingNow;
+  function leaveSelection() {
+    setSelecting(false);
+    shopping.setOpen(true);
+  }
+  useBackLayer(selecting, leaveSelection);
+  const narrowed = !!query.trim() || active.length > 0 || (global && type !== 'all');
   const setLimit = (value: number) => setLimits((current) => ({ ...current, [kind]: value }));
 
   function setQuery(value: string) {
@@ -152,202 +219,292 @@ export function RecordsPage({ data, onOpen, onAdd }: Props) {
   }
 
   function setSort(value: Sort) {
-    setSavedSort(value);
-    setLimits({});
+    setSorts((current) => ({ ...current, [kind]: value }));
+    setLimit(40);
   }
 
   function setFilter(value: string) {
-    if (kind === 'recipe') setRecipeFilter(value);
-    else setFilters((current) => ({ ...current, [kind]: value }));
+    setFilters((current) => ({
+      ...current,
+      [filterKey]: toggleFilter(current[filterKey] ?? [], value),
+    }));
     setLimit(40);
   }
 
   function chooseRecord(record: LibraryRecord) {
     if (!selecting) {
-      onOpen(record);
+      if (global) history.remember(query);
+      const [hit] = searchHits(record, terms);
+      onOpen(record, hit ? { target: hit.target, terms } : undefined);
       return;
     }
     const { id } = record.item;
     setSelectedIds((ids) => {
-      if (!ids) return ids;
       return ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id];
     });
   }
 
   const records = useMemo(
-    () => libraryRecords(data).filter((record) => kind === 'all' || record.kind === kind),
-    [data.recipes, data.documents, data.notes, kind],
+    () => libraryRecords(data).filter((record) => type === 'all' || record.kind === type),
+    [data.recipes, data.documents, data.notes, type],
   );
-  const options = filterOptions(kind, records);
-  const activeFilter = options.find((option) => option.value === filter)?.label || '已筛选';
+  const options = useMemo(
+    () => (type === 'all' ? [{ value: 'all', label: '全部类型' }] : filterOptions(type, records)),
+    [type, records],
+  );
+  const searching = !!query.trim();
+  const index = useMemo(
+    () => (searching ? records.map((record) => recordText(record).toLowerCase()) : []),
+    [records, searching],
+  );
+  const filterLabel = (v: string) =>
+    journalLabel(v) ?? options.find((o) => o.value === v)?.label ?? v.split(':').slice(1).join(':');
+  const activeFilter = active.map(filterLabel).join('、');
   const quickOptions = options
     .filter(
       (option) =>
-        ['all', 'saved', 'expiring'].includes(option.value) ||
+        ['all', 'saved', 'expiring', 'expired'].includes(option.value) ||
         option.value.startsWith('special:') ||
         option.value.startsWith('mood:'),
     )
     .map((option) => ({
       ...option,
-      label: option.value === 'expiring' ? '到期' : option.label.replace(/^心情 · /, ''),
+      label:
+        option.value === 'expiring'
+          ? '即将到期'
+          : option.value === 'saved' && type === 'document'
+            ? '重要'
+            : option.label.replace(/^心情 · /, ''),
     }));
   const matchingOptions = options.filter((option) =>
     option.label.toLowerCase().includes(filterQuery.trim().toLowerCase()),
   );
-  const search = query.trim().toLowerCase();
-  const shown = records
-    .filter(
-      (record) =>
-        matchesFilter(record, filter) &&
-        (!search || recordText(record).toLowerCase().includes(search)),
-    )
-    .sort((a, b) =>
-      sort === 'name'
-        ? a.item.title.localeCompare(b.item.title, 'zh-CN')
-        : b.item.createdAt - a.item.createdAt,
-    );
-  const selectedRecipes = selecting
-    ? data.recipes.filter((recipe) => selectedIds.includes(recipe.id))
-    : [];
+  const terms = searchTerms(query);
+  const shown = useMemo(
+    () =>
+      records
+        .filter(
+          (record, i) =>
+            active.every((v) => matchesFilter(record, v, today)) &&
+            terms.every((term) => index[i].includes(term)),
+        )
+        .sort((a, b) =>
+          byExpiry && a.kind === 'document' && b.kind === 'document'
+            ? (a.item.expiryDate ?? '').localeCompare(b.item.expiryDate ?? '')
+            : sort === 'name'
+              ? a.item.title.localeCompare(b.item.title, 'zh-CN')
+              : b.item.createdAt - a.item.createdAt,
+        ),
+    [records, index, query, sort, active, today, byExpiry],
+  );
+  const FirstIcon = kind === 'note' ? PenLine : FolderPlus;
+  const emptyCollection = !records.length && !narrowed;
+  const selectedRecipes = data.recipes.filter((recipe) => selectedIds.includes(recipe.id));
 
   return (
-    <div className="records-page">
-      <PageHeading
-        title={selecting ? '选菜买菜' : collection.title}
-        count={selecting ? undefined : shown.length}
-        action={
-          selecting ? (
-            <button type="button" className="library-cancel" onClick={() => setSelectedIds(null)}>
-              取消
-            </button>
-          ) : (
-            'add' in collection && (
-              <div className="library-heading-actions">
-                {kind === 'recipe' && records.length > 0 && !selecting && (
-                  <Menu position="bottom-end" withinPortal>
-                    <Menu.Target>
-                      <button
-                        type="button"
-                        className="library-icon-button"
-                        aria-label="更多菜谱操作"
-                        title="更多"
-                      >
-                        <Ellipsis size={21} aria-hidden="true" />
-                      </button>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Item
-                        leftSection={<ShoppingCart size={16} />}
-                        onClick={() => setSelectedIds([])}
-                      >
-                        选菜买菜
-                      </Menu.Item>
-                    </Menu.Dropdown>
-                  </Menu>
-                )}
-                <Button
-                  className="library-add"
-                  size="sm"
-                  leftSection={<Plus size={17} aria-hidden="true" />}
-                  onClick={() => onAdd(kind)}
-                >
-                  {collection.add}
-                </Button>
-              </div>
+    <div className="records-page" data-collection={kind}>
+      <div className="book-cover" data-illustrated={(!global && !selecting) || undefined}>
+        <PageHeading
+          description={selecting ? undefined : collectionSummary(kind, data)}
+          title={selecting ? '选菜买菜' : collection.title}
+          count={global ? shown.length : undefined}
+          unit={{ recipe: '道', document: '份', note: '篇', all: '条' }[kind]}
+          action={
+            selecting ? (
+              <button type="button" className="library-cancel" onClick={leaveSelection}>
+                返回清单
+              </button>
+            ) : (
+              'add' in collection && (
+                <div className="library-heading-actions">
+                  {kind === 'recipe' && (
+                    <button
+                      type="button"
+                      className="market-button"
+                      aria-label="采购清单"
+                      onClick={() => shopping.setOpen(true)}
+                      disabled={!shopping.list}
+                    >
+                      <ShoppingCart size={18} />
+                      <span>采购清单</span>
+                    </button>
+                  )}
+
+                  <Button
+                    className="library-add"
+                    size="sm"
+                    leftSection={<Plus size={17} aria-hidden="true" />}
+                    onClick={() => onAdd(kind)}
+                  >
+                    {collection.add}
+                  </Button>
+                </div>
+              )
             )
-          )
-        }
-      />
-      <div className="library-browser">
-        <div className="library-controls">
-          <TextInput
-            className="library-search"
-            ref={input}
-            aria-label={kind === 'all' ? collection.search : '搜索' + kindLabels[kind]}
-            placeholder={collection.search}
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-            leftSection={<Search size={17} aria-hidden="true" />}
-            rightSection={
-              query ? (
-                <ActionIcon
-                  variant="subtle"
-                  color="gray"
-                  onClick={() => setQuery('')}
-                  aria-label="清除搜索"
-                >
-                  <X size={16} />
-                </ActionIcon>
-              ) : null
-            }
-          />
-          <button
-            type="button"
-            className="library-icon-button library-filter"
-            aria-label={filter === 'all' ? '筛选与排序' : '筛选与排序：' + activeFilter}
-            aria-haspopup="dialog"
-            data-active={filter !== 'all' || sort !== 'recent' || undefined}
-            title="筛选与排序"
-            onClick={() => {
-              setFilterQuery('');
-              setFilterOpen(true);
-            }}
-          >
-            <SlidersHorizontal size={18} aria-hidden="true" />
-            <span>筛选</span>
+          }
+        />
+        {!global && !selecting && (
+          <img className="book-art" src={'/studio/' + kind + '.webp'} alt="" />
+        )}
+      </div>
+      {kind === 'document' && expiringCount > 0 && !narrowed && (
+        <div className="expiry-actions">
+          <button type="button" className="expiry-notice" onClick={() => setFilter('expiring')}>
+            <CalendarClock size={18} aria-hidden="true" />
+            <span>
+              {weekCount
+                ? '30 天内到期 · ' + expiringCount + ' 份'
+                : expiringCount + ' 份资料将在 30 天内到期'}
+            </span>
+            {!weekCount && '查看'} <ChevronRight size={16} aria-hidden="true" />
           </button>
+          {!!weekCount && (
+            <button type="button" className="week-notice" onClick={() => setFilter('week')}>
+              7 天内 · {weekCount} 份
+            </button>
+          )}
         </div>
-        <div className="library-viewbar">
-          <div className="library-tabs" role="group" aria-label="快捷筛选">
-            {quickOptions.map((option) => (
+      )}
+      {kind === 'recipe' && !selecting && shopping.list?.items.some((row) => !row.checked) && (
+        <button type="button" className="shopping-resume" onClick={() => shopping.setOpen(true)}>
+          <ShoppingCart size={16} />
+          采购清单 · {shopping.list.items.filter((row) => !row.checked).length} 项待买
+          <ChevronRight size={15} />
+        </button>
+      )}
+      {kind === 'note' && data.notes.length > 0 && (
+        <JournalReview
+          notes={data.notes}
+          today={today}
+          onFilter={(value) => {
+            setQuery('');
+            if (!active.includes(value)) setFilter(value);
+          }}
+          onOpen={(item) => onOpen({ kind: 'note', item })}
+        />
+      )}
+      <div className="library-browser">
+        {(!emptyCollection || kind === 'all') && (
+          <>
+            <div className="library-controls">
+              <TextInput
+                className="library-search"
+                ref={input}
+                enterKeyHint="search"
+                autoComplete="off"
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === 'Enter') {
+                    if (global) history.remember(query);
+                    event.currentTarget.blur();
+                  }
+                  if (event.key === 'Escape') setQuery('');
+                }}
+                aria-label={kind === 'all' ? collection.search : '搜索' + kindLabels[kind]}
+                placeholder={collection.search}
+                aria-description="用空格分隔多个关键词，查找同时包含这些词的记录"
+                value={query}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                leftSection={<Search size={17} aria-hidden="true" />}
+                rightSection={
+                  query ? (
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      onClick={() => setQuery('')}
+                      aria-label="清除搜索"
+                    >
+                      <X size={16} />
+                    </ActionIcon>
+                  ) : null
+                }
+              />
               <button
                 type="button"
-                key={option.value}
-                aria-pressed={filter === option.value}
-                onClick={() => setFilter(option.value)}
+                className="library-icon-button library-filter"
+                aria-label={!active.length ? '筛选与排序' : '筛选与排序：' + activeFilter}
+                aria-haspopup="dialog"
+                data-active={active.length > 0 || sort !== 'recent' || undefined}
+                title="筛选与排序"
+                onClick={() => {
+                  setFilterQuery('');
+                  setFilterOpen(true);
+                }}
               >
-                {option.value === 'all' ? '全部' : option.label}
+                <SlidersHorizontal size={18} aria-hidden="true" />
+                <span>筛选与排序</span>
+              </button>
+            </div>
+            {global && !searching && <RecentSearches history={history} onPick={setQuery} />}
+            {global && (
+              <div className="library-tabs scope-tabs" role="group" aria-label="记录类型">
+                {(['all', 'recipe', 'document', 'note'] as const).map((value) => (
+                  <button
+                    type="button"
+                    key={value}
+                    aria-pressed={scope === value}
+                    onClick={() => {
+                      setScope(value);
+                      setLimit(40);
+                    }}
+                  >
+                    {value === 'all' ? '全部' : kindLabels[value]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {type !== 'all' && (
+              <div className="library-viewbar">
+                <div className="library-tabs" role="group" aria-label="快捷筛选">
+                  {quickOptions.map((option) => (
+                    <button
+                      type="button"
+                      key={option.value}
+                      aria-pressed={selected(option.value)}
+                      onClick={() => setFilter(option.value)}
+                    >
+                      {option.value === 'all' ? (global ? '不限' : '全部') : option.label}
+                    </button>
+                  ))}
+                </div>
+                {kind === 'recipe' && records.length > 0 && !selecting && (
+                  <button className="pick-recipe" type="button" onClick={() => setPicking(true)}>
+                    <Shuffle size={15} />
+                    今天吃什么
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+        {picking && kind === 'recipe' && (
+          <RecipePicker
+            recipes={data.recipes}
+            filtered={
+              narrowed
+                ? shown.flatMap((record) => (record.kind === 'recipe' ? [record.item] : []))
+                : undefined
+            }
+            onClose={() => setPicking(false)}
+            onOpen={(item) => {
+              setPicking(false);
+              onOpen({ kind: 'recipe', item });
+            }}
+          />
+        )}
+        {active.length > 0 && (
+          <div className="library-active-filter">
+            {active.map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setFilter(v)}
+                aria-label={'清除筛选：' + filterLabel(v)}
+              >
+                <span>{filterLabel(v)}</span>
+                <X size={14} aria-hidden="true" />
               </button>
             ))}
-          </div>
-          <Menu position="bottom-end" withinPortal>
-            <Menu.Target>
-              <button
-                type="button"
-                className="library-sort-button"
-                aria-label={`更改排序方式：${sort === 'recent' ? '最近添加' : '按名称'}`}
-              >
-                <ArrowDownWideNarrow className="library-sort-icon" size={18} />
-                <span>{sort === 'recent' ? '最近添加' : '按名称'}</span>
-                <ChevronDown className="library-sort-chevron" size={14} />
-              </button>
-            </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Item
-                onClick={() => setSort('recent')}
-                rightSection={sort === 'recent' ? <Check size={14} /> : null}
-              >
-                最近添加
-              </Menu.Item>
-              <Menu.Item
-                onClick={() => setSort('name')}
-                rightSection={sort === 'name' ? <Check size={14} /> : null}
-              >
-                按名称排列
-              </Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
-        </div>
-        {filter !== 'all' && !quickOptions.some((option) => option.value === filter) && (
-          <div className="library-active-filter">
-            <button
-              type="button"
-              onClick={() => setFilter('all')}
-              aria-label={'清除筛选：' + activeFilter}
-            >
-              <span>{activeFilter}</span>
-              <X size={14} aria-hidden="true" />
-            </button>
           </div>
         )}
         <div className="library-announcement" role="status">
@@ -357,7 +514,22 @@ export function RecordsPage({ data, onOpen, onAdd }: Props) {
               : `共 ${records.length} ${kind === 'recipe' ? '道菜谱' : kind === 'note' ? '篇随记' : kind === 'document' ? '份资料' : '条记录'}`}
           </span>
         </div>
-        {shown.length > 0 ? (
+        {emptyCollection && kind !== 'all' ? (
+          kind === 'recipe' ? null : (
+            <button
+              type="button"
+              className="collection-empty first-record"
+              onClick={() => onAdd(kind)}
+            >
+              <FirstIcon size={49} aria-hidden="true" />
+              <span>
+                <strong>{kind === 'note' ? '写下第一篇随记' : '存入第一份资料'}</strong>
+                {kind === 'note' ? '写几句话，配上照片或录音。' : '上传照片或文件，设置到期提醒。'}
+              </span>
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+          )
+        ) : shown.length > 0 ? (
           kind === 'recipe' ? (
             <div className="recipe-list">
               {shown
@@ -367,6 +539,7 @@ export function RecordsPage({ data, onOpen, onAdd }: Props) {
                     <RecipeCard
                       key={record.item.id}
                       recipe={record.item}
+                      terms={terms}
                       onClick={() => chooseRecord(record)}
                       selected={selecting ? selectedIds.includes(record.item.id) : undefined}
                     />
@@ -379,18 +552,23 @@ export function RecordsPage({ data, onOpen, onAdd }: Props) {
                 <RecordRow
                   key={libraryKey(record)}
                   record={record}
-                  onOpen={onOpen}
+                  onOpen={chooseRecord}
+                  terms={terms}
                   showKind={kind === 'all'}
+                  today={today}
                 />
               ))}
             </div>
           )
         ) : (
-          <div className="empty-library collection-empty">
+          <div
+            className="empty-library collection-empty"
+            data-empty-collection={emptyCollection || undefined}
+          >
             {narrowed ? (
               <Search size={40} strokeWidth={1.2} aria-hidden="true" />
             ) : (
-              <LibraryIllustration kind={kind} />
+              <LibraryIllustration kind="all" />
             )}
             <h2>{narrowed ? '没有匹配的记录' : collection.empty}</h2>
             {narrowed ? (
@@ -399,6 +577,7 @@ export function RecordsPage({ data, onOpen, onAdd }: Props) {
                 onClick={() => {
                   setQuery('');
                   setFilter('all');
+                  if (global) setScope('all');
                 }}
               >
                 清除搜索与筛选
@@ -415,11 +594,7 @@ export function RecordsPage({ data, onOpen, onAdd }: Props) {
                   写随记
                 </button>
               </div>
-            ) : (
-              <Button leftSection={<Plus size={17} />} onClick={() => onAdd(kind)}>
-                {'add' in collection ? collection.add : ''}
-              </Button>
-            )}
+            ) : null}
           </div>
         )}
         {shown.length > limit && (
@@ -428,19 +603,67 @@ export function RecordsPage({ data, onOpen, onAdd }: Props) {
           </Button>
         )}
       </div>
+      {kind === 'recipe' && !narrowed && !selecting && (
+        <RecipeIdeas
+          onSave={onSaveIdea}
+          recipes={data.recipes}
+          today={today}
+          onOpen={(item) => onOpen({ kind: 'recipe', item })}
+        />
+      )}
       {selecting && (
         <div className="shopping-selection">
-          <span role="status">已选 {selectedRecipes.length} 道菜</span>
-          <Button disabled={!selectedRecipes.length} onClick={() => setShoppingOpen(true)}>
-            生成采购清单
+          <button
+            className="library-cancel"
+            type="button"
+            disabled={!selectedRecipes.length}
+            onClick={() => {
+              if (window.confirm('清空已选的 ' + selectedRecipes.length + ' 道菜？'))
+                setSelectedIds([]);
+            }}
+            aria-label="清空已选菜品"
+          >
+            已选 {selectedRecipes.length} 道菜 {selectedRecipes.length > 0 && <X size={15} />}
+          </button>
+          <Button
+            disabled={!selectedRecipes.length || !shopping.list}
+            onClick={() =>
+              shopping.generate(selectedRecipes, () => {
+                setSelecting(false);
+                setSelectedIds([]);
+              })
+            }
+          >
+            {shopping.list?.items.length ? '追加到采购清单' : '生成采购清单'}
           </Button>
         </div>
       )}
-      {selecting && (
+      {shopping.open && shopping.list && kind === 'recipe' && (
         <ShoppingListDrawer
-          opened={shoppingOpen}
-          recipes={selectedRecipes}
-          onClose={() => setShoppingOpen(false)}
+          onPick={
+            records.length
+              ? () => {
+                  shopping.setOpen(false);
+                  setSelectedIds(selectedRecipes.map((recipe) => recipe.id));
+                  setSelecting(true);
+                }
+              : undefined
+          }
+          selectionCount={selectedRecipes.length}
+          recipes={data.recipes}
+          list={shopping.list}
+          notice={shopping.notice}
+          onRecipe={(id) => {
+            const item = data.recipes.find((r) => r.id === id);
+            if (!item) {
+              errorToast('这道菜已不在菜谱库中');
+              return;
+            }
+            shopping.visitRecipe();
+            onOpen({ kind: 'recipe', item });
+          }}
+          onChange={shopping.save}
+          onClose={() => shopping.setOpen(false)}
         />
       )}
       <Drawer
@@ -453,36 +676,47 @@ export function RecordsPage({ data, onOpen, onAdd }: Props) {
         closeButtonProps={{ size: 44, 'aria-label': '关闭筛选与排序' }}
       >
         <div className="library-filter-panel">
-          <Radio.Group label="排序" value={sort} onChange={(value) => setSort(value as Sort)}>
-            <div className="library-sort-options">
-              <Radio value="recent" label="最近添加" />
-              <Radio value="name" label="按名称排列" />
-            </div>
-          </Radio.Group>
-          <TextInput
-            label="筛选"
-            placeholder="查找分类、标签或状态"
-            value={filterQuery}
-            onChange={(event) => setFilterQuery(event.currentTarget.value)}
-            leftSection={<Search size={16} />}
-          />
-          <div className="filter-option-list">
-            {matchingOptions.map((option) => (
-              <button
-                type="button"
-                key={option.value}
-                aria-pressed={filter === option.value}
-                onClick={() => {
-                  setFilter(option.value);
-                  setFilterOpen(false);
-                }}
-              >
-                {option.label}
-                {filter === option.value && <Check size={17} aria-hidden="true" />}
-              </button>
-            ))}
-            {!matchingOptions.length && <p>没有匹配的筛选条件</p>}
-          </div>
+          {byExpiry ? (
+            <span>即将到期的资料按到期日从近到远排列</span>
+          ) : (
+            <Radio.Group label="排序" value={sort} onChange={(value) => setSort(value as Sort)}>
+              <div className="library-sort-options">
+                <Radio value="recent" label="最近添加" />
+                <Radio value="name" label="按名称排列" />
+              </div>
+            </Radio.Group>
+          )}
+          {type === 'all' ? (
+            <p>选择菜谱、资料或随记后，可以按分类、到期状态或心情进一步筛选。</p>
+          ) : (
+            <>
+              <TextInput
+                label="筛选"
+                placeholder="查找分类、标签或状态"
+                value={filterQuery}
+                onChange={(event) => setFilterQuery(event.currentTarget.value)}
+                leftSection={<Search size={16} />}
+              />
+              <p>可以叠加不同条件，再点一次取消。选「全部记录」清除条件。</p>
+              <div className="filter-option-list">
+                {matchingOptions.map((option) => (
+                  <button
+                    type="button"
+                    key={option.value}
+                    aria-pressed={selected(option.value)}
+                    onClick={() => {
+                      setFilter(option.value);
+                      setFilterOpen(false);
+                    }}
+                  >
+                    {option.label}
+                    {selected(option.value) && <Check size={17} aria-hidden="true" />}
+                  </button>
+                ))}
+                {!matchingOptions.length && <p>没有匹配的筛选条件</p>}
+              </div>
+            </>
+          )}
         </div>
       </Drawer>
     </div>

@@ -1,3 +1,4 @@
+import { resumeStandalonePage } from './resumePage';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createTheme, localStorageColorSchemeManager, MantineProvider } from '@mantine/core';
@@ -11,19 +12,20 @@ import '@mantine/notifications/styles.css';
 import './styles.css';
 import './theme.css';
 import './redesign.css';
+import './cookbook.css';
+import './reading.css';
+import './studio.css';
+import './photography.css';
 
 const theme = createTheme({
-  primaryColor: 'blue',
+  primaryColor: 'pine',
   primaryShade: { light: 7, dark: 6 },
   defaultRadius: 'md',
-  radius: { xs: '4px', sm: '6px', md: '10px', lg: '14px', xl: '20px' },
+  radius: { xs: '4px', sm: '6px', md: '12px', lg: '16px', xl: '20px' },
   fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
   fontSizes: { xs: '13px', sm: '15px', md: '16px', lg: '18px', xl: '21px' },
-  headings: {
-    fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
-    fontWeight: '650',
-  },
-  defaultGradient: { from: 'blue.8', to: 'blue.6', deg: 135 },
+  headings: { fontFamily: 'var(--app-heading)', fontWeight: '700' },
+  defaultGradient: { from: 'pine.8', to: 'pine.6', deg: 135 },
   components: {
     Button: { defaultProps: { radius: 'md', fw: 600 } },
     ActionIcon: { defaultProps: { radius: 'xl' } },
@@ -32,17 +34,17 @@ const theme = createTheme({
     Textarea: { defaultProps: { radius: 'lg', size: 'md' } },
   },
   colors: {
-    blue: [
-      '#edf2ff',
-      '#dbe5ff',
-      '#bacfff',
-      '#91b2ff',
-      '#6792f5',
-      '#4a78ea',
-      '#3566df',
-      '#2856c9',
-      '#214aad',
-      '#183a8c',
+    pine: [
+      '#fff5f1',
+      '#ffe6dd',
+      '#ffcfc2',
+      '#ffa68e',
+      '#ff8063',
+      '#fa6242',
+      '#ef4d2d',
+      '#e34223',
+      '#cb351a',
+      '#a52d18',
     ],
   },
 });
@@ -52,6 +54,7 @@ const colorSchemeManager = localStorageColorSchemeManager({
 });
 
 // 旧版本使用 #recipes/id 一类地址；HashRouter 使用 #/recipes/id。
+resumeStandalonePage();
 const legacyHash = window.location.hash.slice(1);
 if (legacyHash && !legacyHash.startsWith('/')) {
   window.history.replaceState(
@@ -61,6 +64,9 @@ if (legacyHash && !legacyHash.startsWith('/')) {
   );
 }
 
+// Reload clears in-memory dialogs but preserves the duplicate history entry.
+if (window.history.state?.lifeManualOverlay && window.history.length > 1) window.history.back();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider
@@ -69,7 +75,7 @@ createRoot(document.getElementById('root')!).render(
       colorSchemeManager={colorSchemeManager}
     >
       <ModalsProvider labels={{ confirm: '确认', cancel: '取消' }}>
-        <Notifications position="top-center" zIndex={190} limit={3} />
+        <Notifications position="bottom-center" zIndex={190} limit={3} />
         <HashRouter>
           <App />
         </HashRouter>

@@ -15,7 +15,6 @@ import { useMemo } from 'react';
 import { compareTasksByDueDate, daysFromDate } from '../dueDates';
 import { repeatLabel } from '../recurrence';
 import { relatedRecordKey } from '../relatedRecords';
-import { FilterChips } from '../components/CollectionToolbar';
 import { usePageState } from '../hooks/usePageState';
 import type { RelatedRecordRef, TaskItem } from '../types';
 const priorityColor = { 普通: 'gray', 重要: 'orange', 紧急: 'red' } as const;
@@ -78,7 +77,7 @@ export function TasksPage({
       />
       <SegmentedControl
         fullWidth
-        color="blue"
+        color="pine"
         radius="md"
         size="md"
         value={view}
@@ -89,10 +88,11 @@ export function TasksPage({
         ]}
       />
       {view === '进行中' && (
-        <FilterChips
+        <SegmentedControl
+          aria-label="筛选未完成的历史待办"
           value={filter}
           onChange={setFilter}
-          options={['全部', '紧急'].map((value) => ({ value, label: value }))}
+          data={['全部', '紧急']}
         />
       )}
       <Text size="xs" c="dimmed" role="status">
@@ -100,17 +100,10 @@ export function TasksPage({
       </Text>
       <Stack gap="sm">
         {shown.map((item) => (
-          <Paper
-            component="article"
-            key={item.id}
-            bg="var(--app-surface)"
-            radius="lg"
-            withBorder
-            p="sm"
-          >
+          <Paper component="article" key={item.id} radius={0}>
             <Group wrap="nowrap" gap="sm" align="flex-start">
               <Stack gap={6} flex={1} miw={0}>
-                <Text fw={700} lh={1.4}>
+                <Text className="task-title" fw={700} lh={1.4}>
                   {item.title}
                   {item.skipped ? '（已跳过）' : ''}
                 </Text>

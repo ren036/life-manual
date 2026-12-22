@@ -1,3 +1,11 @@
+import { AttachmentGallery } from './components/AttachmentViewer';
+import { galleryPhotos } from './attachments';
+import { dueSoon, localDateKey } from './dueDates';
+import { insertRecipe, updateRecord } from './storage/database';
+import { EditConflict } from './storage/revisions';
+import { noticeStyle, toast } from './toast';
+import { ReadingMatches } from './components/SearchMatches';
+import { useConfirmBack, navigateFromLayer } from './hooks/useBackLayer';
 import './mobile.css';
 import {
   ActionIcon,
@@ -8,7 +16,7 @@ import {
   useMantineColorScheme,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { ArrowLeft, BookOpen, HardDrive, Pencil, Search, Settings } from 'lucide-react';
+import { ArrowLeft, Pencil } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { matchPath, Navigate, useLocation, useNavigate, useRoutes } from 'react-router';
 import { AddRecordSheet } from './components/AddRecordSheet';
@@ -17,7 +25,6 @@ import { CookingRecordSheet } from './components/CookingRecordSheet';
 import { OrganizeSheet } from './components/OrganizeSheet';
 import { NoteSheet } from './components/NoteSheet';
 import { TrashSheet } from './components/TrashSheet';
-import { WelcomeGuide } from './components/WelcomeGuide';
 import { RecordActionsMenu } from './components/RecordActionsMenu';
 import { useAppData } from './hooks/useAppData';
 import { useBackup } from './hooks/useBackup';
@@ -25,24 +32,54 @@ import { useDeleteActions } from './hooks/useDeleteActions';
 import { useEditor } from './hooks/useEditor';
 import { rememberPageScroll, usePageScroll } from './hooks/usePageState';
 import { useTrash } from './hooks/useTrash';
+import { lazy, Suspense } from 'react';
+import { PhotoDocuments } from './components/PhotoDocuments';
 import { RecordsPage } from './pages/RecordsPage';
 import { NoteDetailPage } from './pages/NoteDetailPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RecordDetailPage } from './pages/RecordDetailPage';
 import { TasksPage } from './pages/TasksPage';
-import type { LibraryRecord } from './library';
+import type { LibraryRecord, SearchFocus } from './library';
 import { relatedRecordKey } from './relatedRecords';
 import { onAppUpdateAvailable } from './serviceWorker';
 import type { AppTab } from './types';
+const tabPaths: Record<AppTab, string> = {
+  home: '/',
+  recipes: '/records?type=recipe',
+  documents: '/records?type=document',
+  notes: '/records?type=note',
+  camera: '/camera',
+  records: '/records?search=1',
+  profile: '/profile',
+  tasks: '/tasks',
+};
+
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
+const PhotoPage = lazy(async () => ({ default: (await import('./pages/PhotoPage')).PhotoPage }));
 export default function App() {
+  useConfirmBack();
   const { setColorScheme } = useMantineColorScheme();
   const dark = useComputedColorScheme('light') === 'dark';
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.colorScheme = dark ? 'dark' : 'light';
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--app-bg').trim());
+  }, [dark]);
   const location = useLocation();
   const navigate = useNavigate();
+  const routeId = (path: string) => {
+    const raw = location.pathname.slice(path.length);
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  };
   const detailMatch =
     matchPath('/recipes/:id', location.pathname) ?? matchPath('/documents/:id', location.pathname);
   const noteMatch = matchPath('/notes/:id', location.pathname);
@@ -54,55 +91,72 @@ export default function App() {
       ? 'documents'
       : 'recipes';
   const tab: AppTab =
-    location.pathname === '/profile'
-      ? 'profile'
-      : location.pathname === '/tasks'
-        ? 'tasks'
-        : isDetail
-          ? detailTab
-          : recordType === 'document'
-            ? 'documents'
-            : recordType === 'note'
-              ? 'notes'
-              : location.pathname === '/' || recordType === 'recipe'
-                ? 'recipes'
-                : 'records';
+    location.pathname === '/camera'
+      ? 'camera'
+      : location.pathname === '/profile'
+        ? 'profile'
+        : location.pathname === '/tasks'
+          ? 'tasks'
+          : isDetail
+            ? detailTab
+            : recordType === 'document'
+              ? 'documents'
+              : recordType === 'note'
+                ? 'notes'
+                : location.pathname === '/' || recordType === 'recipe'
+                  ? 'recipes'
+                  : 'records';
+  const goBack = (fallback: 'recipes' | 'profile') => {
+    if (location.state?.returnTo) navigate(-1);
+    else navigate(tabPaths[fallback], { replace: true });
+  };
   const setTab = (next: AppTab) => {
-    rememberPageScroll(location.pathname + location.search);
-    const target =
-      next === 'home'
-        ? '/'
-        : next === 'recipes'
-          ? '/records?type=recipe'
-          : next === 'documents'
-            ? '/records?type=document'
-            : next === 'notes'
-              ? '/records?type=note'
-              : '/' + next;
-    navigate(target);
+    if (tab === 'tasks' && next === 'profile') {
+      goBack('profile');
+      return;
+    }
+    const current = location.pathname + location.search;
+    rememberPageScroll(current);
+    const secondary = next === 'records' || next === 'profile' || next === 'tasks';
+    // A second tap on Search should refocus the field without adding a history entry.
+    if (secondary && next === tab) {
+      if (next === 'records') navigate(tabPaths.records, { replace: true, state: location.state });
+      return;
+    }
+    navigateFromLayer((replace) =>
+      navigate(tabPaths[next], {
+        replace,
+        state: secondary ? { returnTo: current } : null,
+      }),
+    );
   };
-  const openSearch = () => {
-    rememberPageScroll(location.pathname + location.search);
-    navigate('/records?search=1');
-  };
-  const openRecord = (kind: 'recipes' | 'documents' | 'notes', id: string) => {
+  const openRecord = (
+    kind: 'recipes' | 'documents' | 'notes',
+    id: string,
+    search?: SearchFocus,
+  ) => {
     rememberPageScroll(location.pathname + location.search);
     const path = '/' + kind + '/' + encodeURIComponent(id);
     if (path !== location.pathname)
-      navigate(path, { state: { returnTo: location.pathname + location.search } });
+      navigateFromLayer((replace) =>
+        navigate(path, {
+          replace,
+          state: { search, returnTo: location.pathname + location.search },
+        }),
+      );
   };
   const data = useAppData();
-  const {
-    recipes,
-    documents,
-    tasks,
-    notes,
-    trashItems,
-    loading,
-    onboardingOpen,
-    completeOnboarding,
-    organizeItems,
-  } = data;
+  const [today, setToday] = useState(() => localDateKey());
+  useEffect(() => {
+    const update = () => setToday(localDateKey());
+    const timer = window.setInterval(update, 60000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
+  const { recipes, documents, tasks, notes, trashItems, loading, organizeItems } = data;
   const [panel, setPanel] = useState<'organize' | 'trash' | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent>();
@@ -117,14 +171,47 @@ export default function App() {
     saveItem,
     saveNote,
     addCookingRecord,
+    cookedToday,
     toggleFavorite,
-  } = useEditor(data, setTab, openRecord);
-  const { removeNote, removeRecord, removeCookingRecord } = useDeleteActions(data, setTab);
-  const { lastBackupAt, downloadBackup, restoreBackup, confirmClearAllData } = useBackup(
-    data,
-    setTab,
-    () => setPanel(null),
-  );
+  } = useEditor(data, openRecord, (note) => {
+    const id = notifications.show({
+      ...noticeStyle,
+      message: (
+        <Group justify="space-between" wrap="nowrap">
+          <Text size="sm">随记已保存</Text>
+          <Button
+            size="compact-sm"
+            variant="subtle"
+            onClick={() => {
+              notifications.hide(id);
+              openRecord('notes', note.id);
+            }}
+          >
+            查看
+          </Button>
+        </Group>
+      ),
+    });
+  });
+  const { removeRecord, removeCookingRecord } = useDeleteActions(data, (next) => {
+    if (location.state?.returnTo) navigate(-1);
+    else
+      navigate(
+        '/records?type=' + (next === 'notes' ? 'note' : next === 'recipes' ? 'recipe' : 'document'),
+        { replace: true },
+      );
+  });
+  const {
+    lastBackupAt,
+    backupOverdue,
+    exporting,
+    activity,
+    downloadBackup,
+    pendingBackup,
+    resolveBackup,
+    restoreBackup,
+    confirmClearAllData,
+  } = useBackup(data, setTab, () => setPanel(null));
   const { openTrash, restoreFromTrash, permanentlyRemoveFromTrash, confirmEmptyTrash } = useTrash(
     data,
     () => setPanel('trash'),
@@ -142,10 +229,11 @@ export default function App() {
             </Button>
           </Group>
         ),
-        color: 'blue',
+        color: 'pine',
         radius: 'lg',
         withBorder: true,
-        withCloseButton: false,
+        withCloseButton: true,
+        closeButtonProps: { 'aria-label': '稍后更新' },
         autoClose: false,
       });
     });
@@ -181,16 +269,19 @@ export default function App() {
   const recordData = { recipes, documents, notes };
   const detailItem = detailMatch?.params.id
     ? (location.pathname.startsWith('/recipes/') ? recipes : documents).find(
-        (item) => item.id === detailMatch.params.id,
+        (item) =>
+          item.id ===
+          routeId(location.pathname.startsWith('/recipes/') ? '/recipes/' : '/documents/'),
       )
     : undefined;
   const noteItem = noteMatch?.params.id
-    ? notes.find((item) => item.id === noteMatch.params.id)
+    ? notes.find((item) => item.id === routeId('/notes/'))
     : undefined;
-  const onOpenLibrary = (record: LibraryRecord) =>
+  const onOpenLibrary = (record: LibraryRecord, search?: SearchFocus) =>
     openRecord(
       record.kind === 'recipe' ? 'recipes' : record.kind === 'document' ? 'documents' : 'notes',
       record.item.id,
+      search,
     );
   function addRecord(kind: string) {
     if (kind === 'document') startAdd('documents');
@@ -211,18 +302,48 @@ export default function App() {
     taskCount: tasks.length,
     onOpenTaskHistory: () => setTab('tasks'),
     onExport: downloadBackup,
+    pendingBackup,
+    resolveBackup,
     onImport: restoreBackup,
     installAvailable: !!installPrompt,
     onInstall: installApp,
     trashCount: trashItems.length,
     onOpenTrash: () => void openTrash(),
     lastBackupAt,
+    backupOverdue,
+    exporting,
+    activity,
     onOpenOrganize: () => setPanel('organize'),
     onClearData: confirmClearAllData,
   };
   const detailPage = detailItem ? (
     <RecordDetailPage
+      key={detailItem.id}
       item={detailItem}
+      onOpenRecipe={(id) => {
+        if (!recipes.some((item) => item.id === id)) {
+          toast('这道菜已不在菜谱库中');
+          return false;
+        }
+        openRecord('recipes', id);
+        return true;
+      }}
+      today={today}
+      onRenew={async (item, expiryDate) => {
+        const next = { ...item, expiryDate };
+        try {
+          await updateRecord(next, item, []);
+          data.saved(next);
+          toast(expiryDate ? '到期日已更新' : '已移除到期日');
+        } catch (error) {
+          if (error instanceof EditConflict) {
+            await data.refresh();
+            throw new Error('资料已更改，请关闭面板，核对最新日期后重试。');
+          }
+          throw new Error('未能更新到期日，请重试');
+        }
+      }}
+      onCookedToday={cookedToday}
       onToggleFavorite={toggleFavorite}
       onAddCookingRecord={startCooking}
       onEditCookingRecord={startCooking}
@@ -243,7 +364,32 @@ export default function App() {
     },
     {
       path: '/records',
-      element: <RecordsPage data={recordData} onOpen={onOpenLibrary} onAdd={addRecord} />,
+      element: (
+        <RecordsPage
+          onSaveIdea={async (item, file) => {
+            await insertRecipe(item, [file], data.epoch);
+            data.saved(item);
+            openRecord('recipes', item.id);
+            toast('已存入我的菜谱');
+          }}
+          today={today}
+          data={recordData}
+          onOpen={onOpenLibrary}
+          onAdd={addRecord}
+        />
+      ),
+    },
+    {
+      path: '/camera',
+      element: (
+        <Suspense fallback={<div role="status">正在打开摄影灵感库…</div>}>
+          <PhotoPage
+            epoch={data.epoch}
+            onSaved={data.saved}
+            onManage={(id) => openRecord('documents', id)}
+          />
+        </Suspense>
+      ),
     },
     {
       path: '/profile',
@@ -293,153 +439,128 @@ export default function App() {
   };
   const deleteDetail = () => {
     if (detailItem) void removeRecord(detailItem);
-    else if (noteItem) {
-      void removeNote(noteItem);
-      setTab('notes');
-    }
+    else if (noteItem) void removeRecord(noteItem);
   };
   return (
-    <div className="app-shell">
-      <BottomNav
-        active={tab}
-        onChange={setTab}
-        onSearch={openSearch}
-        counts={{ recipes: recipes.length, documents: documents.length, notes: notes.length }}
-      />
-      <div className="app-workspace">
-        <header className={'app-topbar' + (isDetail ? '' : ' app-topbar--main')}>
-          {isDetail ? (
-            <div className="detail-toolbar">
-              <div>
-                <ActionIcon
-                  variant="subtle"
-                  color="gray"
-                  size={44}
-                  onClick={() => (location.state?.returnTo ? navigate(-1) : setTab(detailTab))}
-                  aria-label="返回上一页"
-                >
-                  <ArrowLeft size={21} />
-                </ActionIcon>
-                <span>
-                  {noteMatch ? '随记' : location.pathname.startsWith('/recipes/') ? '菜谱' : '资料'}
-                </span>
+    <PhotoDocuments.Provider value={documents}>
+      <div className="app-shell">
+        <BottomNav
+          active={tab}
+          dueSoon={documents.some((item) => dueSoon(item.expiryDate, today))}
+          backupOverdue={backupOverdue}
+          onChange={setTab}
+          onBack={tab === 'profile' || tab === 'records' ? () => goBack('recipes') : undefined}
+          detail={isDetail}
+        />
+        <div className="app-workspace">
+          {isDetail && (
+            <header className="app-topbar">
+              <div className="detail-toolbar">
+                <div>
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size={44}
+                    onClick={() => (location.state?.returnTo ? navigate(-1) : setTab(detailTab))}
+                    aria-label="返回上一页"
+                  >
+                    <ArrowLeft size={21} />
+                  </ActionIcon>
+                  <span>
+                    {noteMatch
+                      ? '随记'
+                      : location.pathname.startsWith('/recipes/')
+                        ? '菜谱'
+                        : '资料'}
+                  </span>
+                </div>
+                <div>
+                  <Button
+                    variant="subtle"
+                    color="gray"
+                    size="compact-sm"
+                    leftSection={<Pencil size={15} />}
+                    mih={44}
+                    onClick={editDetail}
+                    disabled={!detailItem && !noteItem}
+                  >
+                    编辑
+                  </Button>
+                  <RecordActionsMenu
+                    title={detailItem?.title || noteItem?.title || '记录'}
+                    onDelete={deleteDetail}
+                    disabled={!detailItem && !noteItem}
+                  />
+                </div>
               </div>
-              <div>
-                <Button
-                  variant="subtle"
-                  color="gray"
-                  size="compact-sm"
-                  leftSection={<Pencil size={15} />}
-                  onClick={editDetail}
-                  disabled={!detailItem && !noteItem}
-                >
-                  编辑
-                </Button>
-                <RecordActionsMenu
-                  title={detailItem?.title || noteItem?.title || '记录'}
-                  onEdit={editDetail}
-                  onDelete={deleteDetail}
-                  disabled={!detailItem && !noteItem}
-                />
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="topbar-breadcrumb">
-                <span>我的手册</span>
-                <span aria-hidden="true">/</span>
-                <strong>
-                  {
-                    {
-                      recipes: '菜谱',
-                      documents: '资料',
-                      notes: '随记',
-                      records: '全部记录',
-                      profile: '设置与数据',
-                      tasks: '历史待办',
-                      home: '菜谱',
-                    }[tab]
-                  }
-                </strong>
-              </div>
-              <button type="button" className="topbar-brand" onClick={() => setTab('home')}>
-                <BookOpen size={21} strokeWidth={1.6} />
-                生活手册
-              </button>
-              <Group gap={0}>
-                <span className="topbar-local">
-                  <HardDrive size={14} aria-hidden="true" />
-                  本机保存
-                </span>
-                <ActionIcon
-                  size={44}
-                  color="gray"
-                  variant="subtle"
-                  aria-label="搜索全部记录"
-                  onClick={openSearch}
-                >
-                  <Search size={21} strokeWidth={1.6} aria-hidden="true" />
-                </ActionIcon>
-                <ActionIcon
-                  size={44}
-                  color="gray"
-                  variant="subtle"
-                  aria-label="设置"
-                  onClick={() => setTab('profile')}
-                >
-                  <Settings size={21} strokeWidth={1.6} aria-hidden="true" />
-                </ActionIcon>
-              </Group>
-            </>
+            </header>
           )}
-        </header>
-        {!online && <div className="offline-notice">当前离线，仍可查看和编辑本机记录</div>}
-        <main className={'app-page' + (isDetail ? ' detail-page' : '')} data-page={tab}>
-          {loading ? (
-            <Text ta="center" c="dimmed" py="xl">
-              正在打开你的手册…
-            </Text>
-          ) : (
-            page
-          )}
-        </main>
+          {!online && <div className="offline-notice">当前离线，仍可查看和编辑本机记录</div>}
+          <main
+            key={data.epoch}
+            className={'app-page' + (isDetail ? ' detail-page' : '')}
+            data-page={tab}
+          >
+            {loading ? (
+              <Text ta="center" c="dimmed" py="xl">
+                正在打开你的手册…
+              </Text>
+            ) : data.loadError ? (
+              <section className="empty-library collection-empty" role="alert">
+                <h2>暂时无法读取本机记录</h2>
+                <p>请重试，或检查浏览器的存储权限与可用空间。请勿清除站点数据。</p>
+                <Button onClick={data.retry}>重新读取</Button>
+              </section>
+            ) : isDetail ? (
+              <AttachmentGallery
+                key={location.key}
+                photos={
+                  detailItem ? galleryPhotos(detailItem) : noteItem ? galleryPhotos(noteItem) : []
+                }
+              >
+                <ReadingMatches search={location.state?.search}>{page}</ReadingMatches>
+              </AttachmentGallery>
+            ) : (
+              page
+            )}
+          </main>
+        </div>
+        <NoteSheet
+          open={editor?.kind === 'note'}
+          initialNote={editor?.kind === 'note' ? editor.item : undefined}
+          onClose={closeEditor}
+          onSave={saveNote}
+        />
+        <AddRecordSheet
+          initialItem={editor?.kind === 'record' ? editor.item : undefined}
+          open={editor?.kind === 'record'}
+          mode={editor?.kind === 'record' ? editor.mode : 'recipes'}
+          onClose={closeEditor}
+          onSave={saveItem}
+        />
+        <CookingRecordSheet
+          open={editor?.kind === 'cooking'}
+          recipeId={editor?.kind === 'cooking' ? editor.recipe.id : ''}
+          recipeTitle={editor?.kind === 'cooking' ? editor.recipe.title : ''}
+          initialRecord={editor?.kind === 'cooking' ? editor.record : undefined}
+          onClose={closeEditor}
+          onSave={addCookingRecord}
+        />
+        <OrganizeSheet
+          open={panel === 'organize'}
+          data={{ recipes, documents }}
+          onClose={() => setPanel(null)}
+          onApply={organizeItems}
+        />
+        <TrashSheet
+          open={panel === 'trash'}
+          entries={trashItems}
+          onClose={() => setPanel(null)}
+          onRestore={(entry) => void restoreFromTrash(entry)}
+          onDelete={permanentlyRemoveFromTrash}
+          onEmpty={confirmEmptyTrash}
+        />
       </div>
-      <NoteSheet
-        open={editor?.kind === 'note'}
-        initialNote={editor?.kind === 'note' ? editor.item : undefined}
-        onClose={closeEditor}
-        onSave={saveNote}
-      />
-      <AddRecordSheet
-        initialItem={editor?.kind === 'record' ? editor.item : undefined}
-        open={editor?.kind === 'record'}
-        mode={editor?.kind === 'record' ? editor.mode : 'recipes'}
-        onClose={closeEditor}
-        onSave={saveItem}
-      />
-      <CookingRecordSheet
-        open={editor?.kind === 'cooking'}
-        recipeId={editor?.kind === 'cooking' ? editor.recipe.id : ''}
-        recipeTitle={editor?.kind === 'cooking' ? editor.recipe.title : ''}
-        initialRecord={editor?.kind === 'cooking' ? editor.record : undefined}
-        onClose={closeEditor}
-        onSave={addCookingRecord}
-      />
-      <OrganizeSheet
-        open={panel === 'organize'}
-        data={{ recipes, documents, tasks, notes }}
-        onClose={() => setPanel(null)}
-        onApply={organizeItems}
-      />
-      <TrashSheet
-        open={panel === 'trash'}
-        entries={trashItems}
-        onClose={() => setPanel(null)}
-        onRestore={(entry) => void restoreFromTrash(entry)}
-        onDelete={permanentlyRemoveFromTrash}
-        onEmpty={confirmEmptyTrash}
-      />
-      <WelcomeGuide open={onboardingOpen} onComplete={completeOnboarding} />
-    </div>
+    </PhotoDocuments.Provider>
   );
 }

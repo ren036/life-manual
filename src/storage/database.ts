@@ -1,4 +1,16 @@
-import { attachmentIds, recordAttachments } from '../attachments';
+import { announceChange } from './changes';
+import { backupBlob, decodeFiles, encodeFile, type Progress, type SourceFile } from './backupFiles';
+import { summarizeUsage } from './usage';
+import {
+  groups,
+  planImport,
+  type ImportOptions,
+  type BackupFile,
+  type LifeManualBackup,
+} from './backupPlan';
+import { attachmentIds, allAttachments, noteAttachments } from '../attachments';
+import { checkCurrent, EditConflict, signature } from './revisions';
+import { validTimestamp } from '../dueDates';
 import { isTrashExpired } from '../dataSafety';
 import type {
   AppData,
@@ -23,7 +35,9 @@ const TASKS_STORE = 'tasks';
 const NOTES_STORE = 'notes';
 const SETTINGS_STORE = 'settings';
 const CURRENT_BACKUP_VERSION = 4;
-const PRE_IMPORT_BACKUP_KEY = 'pre-import-backup';
+const IMPORT_EPOCH = 'import-epoch';
+const DRAFT_EPOCH = 'draft-epoch';
+export const SHOPPING_LIST_KEY = 'shopping-list-v1';
 const EDITOR_DRAFT_PREFIX = 'editor-draft:';
 const DEPRECATED_SEED_IDS = {
   recipes: ['egg-tomato', 'pepper-egg', 'potato-chicken'],
@@ -46,25 +60,6 @@ function trashStore(kind: TrashEntry['kind']): string {
     case 'note':
       return NOTES_STORE;
   }
-}
-
-export type ImportMode = 'merge' | 'replace';
-
-interface BackupFile {
-  id: string;
-  name: string;
-  type: string;
-  data: string;
-}
-
-interface LifeManualBackup {
-  version: 4;
-  exportedAt: string;
-  recipes: Recipe[];
-  documents: DocumentItem[];
-  tasks: TaskItem[];
-  notes: NoteEntry[];
-  attachments: BackupFile[];
 }
 
 interface LegacyRecord {
@@ -134,43 +129,90 @@ function queueDraft<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-export function loadEditorDraft<T>(key: string): Promise<T | undefined> {
+export type DraftGuard = {
+  token?: string;
+  epoch?: string;
+  owner?: { store: 'recipes' | 'notes' | 'documents'; id: string; logId?: string };
+};
+export function draftIsCurrent(
+  guard: DraftGuard,
+  current: { token?: string } | undefined,
+  epoch: string | undefined,
+) {
+  return guard.epoch === epoch && current?.token === guard.token;
+}
+export function loadEditorDraft<T>(key: string, guard: DraftGuard): Promise<T | undefined> {
   return queueDraft(async () => {
     const database = await openDatabase();
     try {
-      return (await requestResult(
-        database
-          .transaction(SETTINGS_STORE)
-          .objectStore(SETTINGS_STORE)
-          .get(EDITOR_DRAFT_PREFIX + key),
-      )) as T | undefined;
+      const store = database.transaction(SETTINGS_STORE).objectStore(SETTINGS_STORE);
+      const [value, epoch] = await Promise.all([
+        requestResult<T | undefined>(store.get(EDITOR_DRAFT_PREFIX + key)),
+        requestResult<string | undefined>(store.get(DRAFT_EPOCH)),
+      ]);
+      guard.epoch = epoch;
+      guard.token = (value as { token?: string } | undefined)?.token;
+      return value;
     } finally {
       database.close();
     }
   });
 }
 
-export function saveEditorDraft<T>(key: string, value: T): Promise<void> {
+export function saveEditorDraft<T>(key: string, value: T, guard: DraftGuard): Promise<void> {
   return queueDraft(async () => {
     const database = await openDatabase();
     try {
-      const transaction = database.transaction(SETTINGS_STORE, 'readwrite');
+      const owner = guard.owner;
+      const transaction = database.transaction(
+        owner ? [SETTINGS_STORE, owner.store] : [SETTINGS_STORE],
+        'readwrite',
+      );
       const store = transaction.objectStore(SETTINGS_STORE);
+      const [current, epoch] = await Promise.all([
+        requestResult(store.get(EDITOR_DRAFT_PREFIX + key)),
+        requestResult(store.get(DRAFT_EPOCH)),
+      ]);
+      if (owner && value !== undefined) {
+        const record = await requestResult<Recipe | DocumentItem | NoteEntry | undefined>(
+          transaction.objectStore(owner.store).get(owner.id),
+        );
+        if (
+          !record ||
+          (owner.logId &&
+            (!('ingredients' in record) ||
+              !record.cookingRecords?.some((r) => r.id === owner.logId)))
+        )
+          throw new EditConflict();
+      }
+      if (!draftIsCurrent(guard, current, epoch)) {
+        // A competing editor owns the stored draft. Only discard our local copy.
+        if (value === undefined) return;
+        throw new EditConflict('其他窗口已保存这份草稿');
+      }
       if (value === undefined) store.delete(EDITOR_DRAFT_PREFIX + key);
       else store.put(value, EDITOR_DRAFT_PREFIX + key);
       await complete(transaction);
+      if (key === SHOPPING_LIST_KEY) announceChange('shopping');
+      guard.token = (value as { token?: string } | undefined)?.token;
     } finally {
       database.close();
     }
   });
 }
 
-function clearEditorDrafts(store: IDBObjectStore) {
-  const request = store.openCursor();
+function clearEditorDrafts(store: IDBObjectStore, drafts = true, shopping = true) {
+  const request = store.openKeyCursor();
   request.onsuccess = () => {
     const cursor = request.result;
     if (!cursor) return;
-    if (String(cursor.key).startsWith(EDITOR_DRAFT_PREFIX)) cursor.delete();
+    const key = String(cursor.key);
+    if (
+      key === EDITOR_DRAFT_PREFIX + SHOPPING_LIST_KEY
+        ? shopping
+        : drafts && key.startsWith(EDITOR_DRAFT_PREFIX)
+    )
+      store.delete(cursor.key);
     cursor.continue();
   };
 }
@@ -206,25 +248,20 @@ function toDocument(record: LegacyRecord): DocumentItem {
   };
 }
 
-export async function loadAppData(): Promise<AppData> {
+export async function loadAppData(): Promise<
+  AppData & { trashItems: TrashEntry[]; epoch: string | null }
+> {
   const database = await openDatabase();
-  await purgeExpiredTrash(database);
-  let [recipes, documents, tasks, notes, initialized] = await Promise.all([
-    requestResult(
-      database.transaction(RECIPES_STORE).objectStore(RECIPES_STORE).getAll(),
-    ) as Promise<Recipe[]>,
-    requestResult(
-      database.transaction(DOCUMENTS_STORE).objectStore(DOCUMENTS_STORE).getAll(),
-    ) as Promise<DocumentItem[]>,
-    requestResult(database.transaction(TASKS_STORE).objectStore(TASKS_STORE).getAll()) as Promise<
-      TaskItem[]
+  const snapshot = database.transaction([...groups, SETTINGS_STORE]);
+  let [recipes, documents, tasks, notes, initialized, epoch] = await Promise.all([
+    requestResult(snapshot.objectStore(RECIPES_STORE).getAll()) as Promise<Recipe[]>,
+    requestResult(snapshot.objectStore(DOCUMENTS_STORE).getAll()) as Promise<DocumentItem[]>,
+    requestResult(snapshot.objectStore(TASKS_STORE).getAll()) as Promise<TaskItem[]>,
+    requestResult(snapshot.objectStore(NOTES_STORE).getAll()) as Promise<NoteEntry[]>,
+    requestResult(snapshot.objectStore(SETTINGS_STORE).get('initialized')) as Promise<
+      boolean | undefined
     >,
-    requestResult(database.transaction(NOTES_STORE).objectStore(NOTES_STORE).getAll()) as Promise<
-      NoteEntry[]
-    >,
-    requestResult(
-      database.transaction(SETTINGS_STORE).objectStore(SETTINGS_STORE).get('initialized'),
-    ) as Promise<boolean | undefined>,
+    requestResult<string | undefined>(snapshot.objectStore(SETTINGS_STORE).get(DRAFT_EPOCH)),
   ]);
   if (!initialized && !recipes.length && !documents.length) {
     const legacy = (await requestResult(
@@ -242,9 +279,20 @@ export async function loadAppData(): Promise<AppData> {
     transaction.objectStore(SETTINGS_STORE).put(true, 'initialized');
     await complete(transaction);
   }
+  const trash = collectTrash({ recipes, documents, tasks, notes });
+  const now = Date.now();
+  const expired = trash.filter((entry) => isTrashExpired(entry.item.deletedAt, now));
+  if (expired.length) {
+    await permanentlyDeleteEntries(database, expired);
+    database.close();
+    return loadAppData();
+  }
+  database.close();
   const newest = <T extends { createdAt: number }>(items: T[]) =>
     items.sort((a, b) => b.createdAt - a.createdAt);
   return {
+    epoch: epoch ?? null,
+    trashItems: trash,
     recipes: newest(recipes.filter((item) => item.deletedAt === undefined)),
     documents: newest(documents.filter((item) => item.deletedAt === undefined)),
     tasks: newest(tasks.filter((item) => item.deletedAt === undefined)),
@@ -252,92 +300,146 @@ export async function loadAppData(): Promise<AppData> {
   };
 }
 
+function checkFiles(ids: string[], previous: string[], files: PendingAttachment[]) {
+  const available = new Set([...previous, ...files.map((file) => file.id)]);
+  if (ids.some((id) => !available.has(id)))
+    throw new EditConflict('草稿中有已被移除的附件，请移除失效的附件或重新添加后再保存。');
+}
+
+// This check shares the write transaction so a clear/replace cannot race a stale submit.
+async function checkEpoch(tx: IDBTransaction, epoch: string | null) {
+  const current = await requestResult(tx.objectStore(SETTINGS_STORE).get(DRAFT_EPOCH));
+  if ((current ?? null) !== epoch)
+    throw new EditConflict('数据已清空或覆盖。请复制需要保留的内容，关闭后重新打开。');
+}
+
 async function putItem(
   store: string,
   item: Recipe | DocumentItem | TaskItem | NoteEntry,
   files: PendingAttachment[] = [],
   removedIds: string[] = [],
+  expected?: Recipe | DocumentItem | TaskItem | NoteEntry,
+  epoch?: string | null,
 ): Promise<void> {
   const database = await openDatabase();
-  const stores = files.length || removedIds.length ? [store, ATTACHMENTS_STORE] : [store];
-  const transaction = database.transaction(stores, 'readwrite');
-  transaction.objectStore(store).put(item);
+  const stores = removedIds.length
+    ? backupStores
+    : files.length
+      ? [store, ATTACHMENTS_STORE]
+      : [store];
+  const transaction = database.transaction(
+    epoch === undefined ? stores : [...new Set([...stores, SETTINGS_STORE])],
+    'readwrite',
+  );
+  database.close();
+  if (epoch !== undefined) await checkEpoch(transaction, epoch);
+  const target = transaction.objectStore(store);
+  const current = await requestResult(target.get(item.id));
+  checkCurrent(current, expected);
+  if ('content' in item || 'description' in item) {
+    const ids = 'content' in item ? noteAttachments(item).map((f) => f.id) : attachmentIds(item);
+    const previous =
+      expected && 'content' in expected
+        ? noteAttachments(expected).map((f) => f.id)
+        : expected && 'description' in expected
+          ? attachmentIds(expected)
+          : [];
+    checkFiles(ids, previous, files);
+  }
+  target.put(item);
   files.forEach(({ id, file }) => transaction.objectStore(ATTACHMENTS_STORE).put(file, id));
-  removedIds.forEach((id) => transaction.objectStore(ATTACHMENTS_STORE).delete(id));
+  if (removedIds.length) await removeUnreferenced(transaction, removedIds);
   await complete(transaction);
+  announceChange('records');
 }
 
-export const insertRecipe = (item: Recipe, files?: PendingAttachment[]) =>
-  putItem(RECIPES_STORE, item, files);
-export const insertDocument = (item: DocumentItem, files?: PendingAttachment[]) =>
-  putItem(DOCUMENTS_STORE, item, files);
+export const insertRecipe = (item: Recipe, files?: PendingAttachment[], epoch?: string | null) =>
+  putItem(RECIPES_STORE, item, files, [], undefined, epoch);
+export const insertDocument = (
+  item: DocumentItem,
+  files?: PendingAttachment[],
+  epoch?: string | null,
+) => putItem(DOCUMENTS_STORE, item, files, [], undefined, epoch);
+// Read and modify in the same transaction so an undo never restores an outdated recipe.
+export async function modifyRecipe(
+  id: string,
+  change: (current: Recipe) => Recipe,
+  files: PendingAttachment[] = [],
+  epoch?: string | null,
+): Promise<Recipe> {
+  const db = await openDatabase();
+  const tx = db.transaction(backupStores, 'readwrite');
+  const store = tx.objectStore(RECIPES_STORE);
+  db.close();
+  if (epoch !== undefined) await checkEpoch(tx, epoch);
+  const current = await requestResult<Recipe | undefined>(store.get(id));
+  if (!current || current.deletedAt !== undefined) throw new EditConflict();
+  const updated = change(current);
+  if (updated === current) return current;
+  const blobs = tx.objectStore(ATTACHMENTS_STORE);
+  checkFiles(attachmentIds(updated), attachmentIds(current), files);
+  const kept = new Set(attachmentIds(updated));
+  const removed = attachmentIds(current).filter((id) => !kept.has(id));
+  const remainingLogs = new Set(updated.cookingRecords?.map((log) => log.id));
+  for (const log of current.cookingRecords ?? [])
+    if (!remainingLogs.has(log.id))
+      tx.objectStore(SETTINGS_STORE).delete(EDITOR_DRAFT_PREFIX + 'cooking:' + id + ':' + log.id);
+  for (const file of files) if (kept.has(file.id)) blobs.put(file.file, file.id);
+  store.put(updated);
+  if (removed.length) await removeUnreferenced(tx, removed);
+  await complete(tx);
+  announceChange('records');
+  return updated;
+}
+
 export async function updateRecord(
   item: Recipe | DocumentItem,
   previous: Recipe | DocumentItem,
   files: PendingAttachment[],
+  epoch?: string | null,
 ): Promise<void> {
   const retained = new Set(attachmentIds(item));
   const removed = attachmentIds(previous).filter((id) => !retained.has(id));
-  await putItem(recordStore(item), item, files, removed);
+  await putItem(recordStore(item), item, files, removed, previous, epoch);
 }
 
-export const insertTask = (item: TaskItem) => putItem(TASKS_STORE, item);
-export const updateTask = (item: TaskItem) => putItem(TASKS_STORE, item);
-export const insertNote = (item: NoteEntry, audio?: PendingAttachment) =>
-  putItem(NOTES_STORE, item, audio ? [audio] : []);
-export const updateNote = (item: NoteEntry, previous: NoteEntry, audio?: PendingAttachment) => {
-  const removed = previous.audio && previous.audio.id !== item.audio?.id ? [previous.audio.id] : [];
-  return putItem(NOTES_STORE, item, audio ? [audio] : [], removed);
-};
-export const deleteNote = (item: NoteEntry) =>
-  putItem(NOTES_STORE, { ...item, deletedAt: Date.now() });
-
+export function saveNoteFiles(
+  item: NoteEntry,
+  files: PendingAttachment[],
+  previous?: NoteEntry,
+  epoch?: string | null,
+) {
+  const kept = new Set(noteAttachments(item).map((file) => file.id));
+  const removed = previous
+    ? noteAttachments(previous)
+        .map((file) => file.id)
+        .filter((id) => !kept.has(id))
+    : [];
+  return putItem(NOTES_STORE, item, files, removed, previous, epoch);
+}
 export async function bulkUpdateItems(
   mode: AddMode,
-  items: Array<Recipe | DocumentItem | TaskItem>,
+  items: Array<Recipe | DocumentItem>,
+  originals: Array<Recipe | DocumentItem>,
 ): Promise<void> {
   if (!items.length) return;
-  const storeName =
-    mode === 'recipes' ? RECIPES_STORE : mode === 'documents' ? DOCUMENTS_STORE : TASKS_STORE;
+  const storeName = mode === 'recipes' ? RECIPES_STORE : DOCUMENTS_STORE;
   const database = await openDatabase();
   const transaction = database.transaction(storeName, 'readwrite');
   const store = transaction.objectStore(storeName);
+  database.close();
+  const current = await Promise.all(items.map((item) => requestResult(store.get(item.id))));
+  current.forEach((value, i) => checkCurrent(value, originals[i]));
   items.forEach((item) => store.put(item));
   await complete(transaction);
+  announceChange('records');
 }
 
-export async function advanceTask(item: TaskItem, next?: TaskItem): Promise<void> {
-  const database = await openDatabase();
-  const transaction = database.transaction(TASKS_STORE, 'readwrite');
-  const store = transaction.objectStore(TASKS_STORE);
-  store.put(item);
-  if (next) store.put(next);
-  await complete(transaction);
-}
-
-export async function reopenRecurringTask(item: TaskItem, generatedTaskId: string): Promise<void> {
-  const database = await openDatabase();
-  const transaction = database.transaction(TASKS_STORE, 'readwrite');
-  const store = transaction.objectStore(TASKS_STORE);
-  store.put(item);
-  store.delete(generatedTaskId);
-  await complete(transaction);
-}
-
-export async function deleteRecord(item: Recipe | DocumentItem): Promise<void> {
-  await putItem(recordStore(item), {
-    ...item,
-    deletedAt: Date.now(),
-  });
-}
-
-export const restoreRecord = (item: Recipe | DocumentItem) => {
-  const { deletedAt: _deletedAt, ...restored } = item;
-  return putItem(recordStore(item), restored as Recipe | DocumentItem);
-};
-
-export async function deleteTask(item: TaskItem): Promise<void> {
-  await putItem(TASKS_STORE, { ...item, deletedAt: Date.now() });
+export async function moveToTrash(item: Recipe | DocumentItem | NoteEntry): Promise<TrashEntry> {
+  const kind = 'content' in item ? 'note' : 'ingredients' in item ? 'recipe' : 'document';
+  const deleted = { ...item, deletedAt: Date.now() };
+  await putItem(trashStore(kind), deleted, [], [], item);
+  return { kind, item: deleted } as TrashEntry;
 }
 
 async function readTrash(database: IDBDatabase): Promise<TrashEntry[]> {
@@ -355,6 +457,9 @@ async function readTrash(database: IDBDatabase): Promise<TrashEntry[]> {
       NoteEntry[]
     >,
   ]);
+  return collectTrash({ recipes, documents, tasks, notes });
+}
+function collectTrash({ recipes, documents, tasks, notes }: AppData): TrashEntry[] {
   return [
     ...recipes
       .filter((item): item is Recipe & { deletedAt: number } => typeof item.deletedAt === 'number')
@@ -387,19 +492,22 @@ async function permanentlyDeleteEntries(
       .filter((entry) => entry.kind !== 'task')
       .map((entry) => `${entry.kind}:${entry.item.id}`),
   );
-  const tasks = removedRecordKeys.size
-    ? ((await requestResult(
-        database.transaction(TASKS_STORE).objectStore(TASKS_STORE).getAll(),
-      )) as TaskItem[])
-    : [];
   const deletedTaskIds = new Set(
     entries.filter((entry) => entry.kind === 'task').map((entry) => entry.item.id),
   );
-  const transaction = database.transaction(
-    [RECIPES_STORE, DOCUMENTS_STORE, TASKS_STORE, NOTES_STORE, ATTACHMENTS_STORE],
-    'readwrite',
+  const transaction = database.transaction(backupStores, 'readwrite');
+  // A stale trash view must never delete an item restored in another window.
+  const current = await Promise.all(
+    entries.map((entry) =>
+      requestResult(transaction.objectStore(trashStore(entry.kind)).get(entry.item.id)),
+    ),
   );
-  const attachments = transaction.objectStore(ATTACHMENTS_STORE);
+  current.forEach((item, i) => checkCurrent(item, entries[i].item));
+  const tasks = removedRecordKeys.size
+    ? await requestResult<TaskItem[]>(transaction.objectStore(TASKS_STORE).getAll())
+    : [];
+  const settings = transaction.objectStore(SETTINGS_STORE);
+  const removed = new Set<string>();
   const taskStore = transaction.objectStore(TASKS_STORE);
   tasks
     .filter(
@@ -411,41 +519,49 @@ async function permanentlyDeleteEntries(
     .forEach((task) => taskStore.put({ ...task, relatedRecord: undefined }));
   entries.forEach((entry) => {
     transaction.objectStore(trashStore(entry.kind)).delete(entry.item.id);
-    if (entry.kind === 'note') {
-      if (entry.item.audio) attachments.delete(entry.item.audio.id);
-    } else if (entry.kind !== 'task') {
-      attachmentIds(entry.item).forEach((id) => attachments.delete(id));
+    if (entry.kind === 'task') return;
+    const id = entry.item.id;
+    for (const file of allAttachments(entry.item)) removed.add(file.id);
+    const draftKey = entry.kind === 'note' ? 'note:' + id : trashStore(entry.kind) + ':' + id + ':';
+    settings.delete(EDITOR_DRAFT_PREFIX + draftKey);
+    if (entry.kind === 'recipe') {
+      const prefix = EDITOR_DRAFT_PREFIX + 'cooking:' + id + ':';
+      settings.delete(prefix + 'new');
+      for (const log of entry.item.cookingRecords ?? []) settings.delete(prefix + log.id);
     }
   });
+  if (removed.size) await removeUnreferenced(transaction, removed);
   await complete(transaction);
-}
-
-async function purgeExpiredTrash(database: IDBDatabase): Promise<void> {
-  const expired = (await readTrash(database)).filter((entry) =>
-    isTrashExpired(entry.item.deletedAt),
-  );
-  await permanentlyDeleteEntries(database, expired);
-}
-
-export async function loadTrash(): Promise<TrashEntry[]> {
-  const database = await openDatabase();
-  await purgeExpiredTrash(database);
-  return readTrash(database);
+  announceChange('records');
 }
 
 export async function restoreTrashEntry(entry: TrashEntry): Promise<void> {
   const { deletedAt: _deletedAt, ...restored } = entry.item;
-  await putItem(trashStore(entry.kind), restored as Recipe | DocumentItem | TaskItem | NoteEntry);
+  await putItem(
+    trashStore(entry.kind),
+    restored as Recipe | DocumentItem | TaskItem | NoteEntry,
+    [],
+    [],
+    entry.item,
+  );
 }
 
 export async function permanentlyDeleteTrashEntry(entry: TrashEntry): Promise<void> {
   const database = await openDatabase();
-  await permanentlyDeleteEntries(database, [entry]);
+  try {
+    await permanentlyDeleteEntries(database, [entry]);
+  } finally {
+    database.close();
+  }
 }
 
 export async function emptyTrash(): Promise<void> {
   const database = await openDatabase();
-  await permanentlyDeleteEntries(database, await readTrash(database));
+  try {
+    await permanentlyDeleteEntries(database, await readTrash(database));
+  } finally {
+    database.close();
+  }
 }
 
 export async function clearAllData(): Promise<void> {
@@ -462,23 +578,13 @@ export async function clearAllData(): Promise<void> {
   const transaction = database.transaction([...stores, SETTINGS_STORE], 'readwrite');
   stores.forEach((store) => transaction.objectStore(store).clear());
   clearEditorDrafts(transaction.objectStore(SETTINGS_STORE));
+  transaction.objectStore(SETTINGS_STORE).put(crypto.randomUUID(), IMPORT_EPOCH);
+  transaction.objectStore(SETTINGS_STORE).put(crypto.randomUUID(), DRAFT_EPOCH);
+  transaction.objectStore(SETTINGS_STORE).delete('pre-import-backup');
+  transaction.objectStore(SETTINGS_STORE).delete('last-merge-removed');
+  database.close();
   await complete(transaction);
-}
-
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
-
-function base64ToFile(value: string, name: string, type: string): File {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return new File([bytes], name, { type });
+  announceChange('reset');
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -567,6 +673,7 @@ function isRecipe(value: unknown): value is Recipe {
     typeof value.createdAt === 'number' &&
     Number.isFinite(value.createdAt) &&
     isOptionalBoolean(value.favorite) &&
+    isOptionalString(value.coverId) &&
     isOptionalString(value.attachmentName) &&
     isOptionalBoolean(value.hasFile) &&
     isOptionalFiniteNumber(value.deletedAt) &&
@@ -650,7 +757,13 @@ function isNote(value: unknown): value is NoteEntry {
     typeof value.title === 'string' &&
     typeof value.content === 'string' &&
     ['开心', '平静', '低落', '焦虑', '生气'].includes(String(value.mood)) &&
-    (value.audio === undefined || isAttachment(value.audio)) &&
+    (value.audio === undefined ||
+      (isObject(value.audio) &&
+        isAttachment(value.audio) &&
+        isOptionalFiniteNumber(value.audio.seconds))) &&
+    (value.photos === undefined ||
+      (Array.isArray(value.photos) &&
+        value.photos.every((file) => isAttachment(file) && file.type.startsWith('image/')))) &&
     typeof value.createdAt === 'number' &&
     Number.isFinite(value.createdAt) &&
     isOptionalFiniteNumber(value.updatedAt) &&
@@ -666,7 +779,9 @@ function isBackupFile(value: unknown): value is BackupFile {
     typeof value.name === 'string' &&
     typeof value.type === 'string' &&
     typeof value.data === 'string' &&
-    /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value.data)
+    // 避免按四字符分组重复匹配，大附件会耗尽正则引擎的栈。
+    value.data.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(value.data)
   );
 }
 
@@ -686,6 +801,22 @@ export function parseBackup(value: unknown): LifeManualBackup {
     throw new Error('资料数据结构不完整');
   if (!Array.isArray(value.tasks) || !value.tasks.every(isTask))
     throw new Error('待办数据结构不完整');
+  for (const group of groups) {
+    const items = value[group];
+    if (!Array.isArray(items)) continue;
+    for (const item of items) {
+      if (!isObject(item)) continue;
+      const dates = [
+        item.createdAt,
+        item.updatedAt,
+        item.deletedAt,
+        item.completedAt,
+        ...(Array.isArray(item.cookingRecords) ? item.cookingRecords.map((r) => r?.createdAt) : []),
+      ];
+      if (dates.some((date) => typeof date === 'number' && !validTimestamp(date)))
+        throw new Error('记录「' + String(item.title ?? item.id) + '」的时间无效，未导入');
+    }
+  }
   const notes = value.notes === undefined ? [] : value.notes;
   if (!Array.isArray(notes) || !notes.every(isNote)) throw new Error('随记数据结构不完整');
   if (!Array.isArray(value.attachments) || !value.attachments.every(isBackupFile))
@@ -699,12 +830,12 @@ export function parseBackup(value: unknown): LifeManualBackup {
   )
     throw new Error('备份中存在重复的数据 ID');
   const availableAttachmentIds = new Set(value.attachments.map((file) => file.id));
-  const referencedAttachmentIds = [
+  const referencedAttachmentIds = new Set([
     ...value.recipes.flatMap(attachmentIds),
     ...value.documents.flatMap(attachmentIds),
-    ...notes.flatMap((note) => (note.audio ? [note.audio.id] : [])),
-  ];
-  if (referencedAttachmentIds.some((id) => !availableAttachmentIds.has(id)))
+    ...notes.flatMap(noteAttachments).map((file) => file.id),
+  ]);
+  if ([...referencedAttachmentIds].some((id) => !availableAttachmentIds.has(id)))
     throw new Error('备份缺少记录所引用的附件');
   return {
     version: CURRENT_BACKUP_VERSION,
@@ -713,7 +844,7 @@ export function parseBackup(value: unknown): LifeManualBackup {
     documents: value.documents,
     tasks: value.tasks,
     notes,
-    attachments: value.attachments,
+    attachments: value.attachments.filter((file) => referencedAttachmentIds.has(file.id)),
   };
 }
 
@@ -721,154 +852,259 @@ function attachmentNames(
   items: Array<Recipe | DocumentItem>,
   notes: NoteEntry[],
 ): Map<string, string> {
-  return new Map(
-    [
-      ...items.flatMap((item) => [
-        ...recordAttachments(item),
-        ...(item.steps || []).flatMap((step) => step.attachments),
-        ...('ingredients' in item
-          ? (item.cookingRecords || []).flatMap((record) => record.attachments)
-          : []),
-      ]),
-      ...notes.flatMap((note) => (note.audio ? [note.audio] : [])),
-    ].map((attachment) => [attachment.id, attachment.name]),
-  );
+  return new Map([...items, ...notes].flatMap(allAttachments).map((file) => [file.id, file.name]));
 }
 
-export async function exportBackup(): Promise<LifeManualBackup> {
-  const database = await openDatabase();
-  const [recipes, documents, tasks, notes, keys, files] = await Promise.all([
-    requestResult(
-      database.transaction(RECIPES_STORE).objectStore(RECIPES_STORE).getAll(),
-    ) as Promise<Recipe[]>,
-    requestResult(
-      database.transaction(DOCUMENTS_STORE).objectStore(DOCUMENTS_STORE).getAll(),
-    ) as Promise<DocumentItem[]>,
-    requestResult(database.transaction(TASKS_STORE).objectStore(TASKS_STORE).getAll()) as Promise<
-      TaskItem[]
-    >,
-    requestResult(database.transaction(NOTES_STORE).objectStore(NOTES_STORE).getAll()) as Promise<
-      NoteEntry[]
-    >,
-    requestResult(
-      database.transaction(ATTACHMENTS_STORE).objectStore(ATTACHMENTS_STORE).getAllKeys(),
-    ) as Promise<IDBValidKey[]>,
-    requestResult(
-      database.transaction(ATTACHMENTS_STORE).objectStore(ATTACHMENTS_STORE).getAll(),
-    ) as Promise<Blob[]>,
-  ]);
-  const names = attachmentNames([...recipes, ...documents], notes);
-  const attachments = await Promise.all(
-    files.map(async (file, index) => {
-      const id = String(keys[index]);
-      return {
-        id,
-        name: names.get(id) || (file instanceof File ? file.name : '') || '附件',
-        type: file.type,
-        data: await blobToBase64(file),
-      };
-    }),
+const backupStores = [...groups, ATTACHMENTS_STORE, SETTINGS_STORE];
+async function readRecords(tx: IDBTransaction): Promise<AppData> {
+  const [recipes, documents, notes, tasks] = await Promise.all(
+    groups.map((group) => requestResult(tx.objectStore(group).getAll())),
   );
+  return { recipes, documents, notes, tasks };
+}
+
+// Record changes and the last-reference check share one write transaction.
+type DraftFiles = {
+  value?: {
+    files?: Attachment[];
+    photos?: Attachment[];
+    steps?: { attachments: Attachment[] }[];
+    audio?: Attachment;
+  };
+};
+async function liveFileIds(tx: IDBTransaction, records = readRecords(tx)) {
+  const settings = tx.objectStore(SETTINGS_STORE);
+  const [data, drafts] = await Promise.all([
+    records,
+    requestResult<DraftFiles[]>(
+      settings.getAll(IDBKeyRange.bound(EDITOR_DRAFT_PREFIX, EDITOR_DRAFT_PREFIX + '\uffff')),
+    ),
+  ]);
+  return referencedFileIds(data, drafts);
+}
+export function referencedFileIds(data: AppData, drafts: DraftFiles[]) {
+  const refs = new Set(
+    [...data.recipes, ...data.documents, ...data.notes].flatMap(allAttachments).map((f) => f.id),
+  );
+  for (const draft of drafts) {
+    const value = draft?.value;
+    if (!value) continue;
+    for (const file of [
+      ...(value.files ?? []),
+      ...(value.photos ?? []),
+      ...(value.steps ?? []).flatMap((step) => step.attachments),
+      value.audio,
+    ])
+      if (file?.id) refs.add(file.id);
+  }
+  return refs;
+}
+async function removeUnreferenced(tx: IDBTransaction, ids: Iterable<string>) {
+  const refs = await liveFileIds(tx);
+  const store = tx.objectStore(ATTACHMENTS_STORE);
+  for (const id of ids) if (!refs.has(id)) store.delete(id);
+}
+
+export type UnusedFile = { id: string; name: string; size: number; type: string; modified: number };
+function describeFile(id: string, file: Blob): UnusedFile {
   return {
-    version: CURRENT_BACKUP_VERSION,
-    exportedAt: new Date().toISOString(),
-    recipes,
-    documents,
-    tasks,
-    notes,
-    attachments,
+    id,
+    name: file instanceof File ? file.name : '附件',
+    size: file.size,
+    type: file.type,
+    modified: file instanceof File ? file.lastModified : 0,
+  };
+}
+export async function cleanupFiles(files: UnusedFile[], epoch: string | undefined) {
+  const db = await openDatabase();
+  const tx = db.transaction(backupStores, 'readwrite');
+  db.close();
+  const store = tx.objectStore(ATTACHMENTS_STORE);
+  const [refs, current, blobs] = await Promise.all([
+    liveFileIds(tx),
+    requestResult(tx.objectStore(SETTINGS_STORE).get(IMPORT_EPOCH)),
+    Promise.all(files.map((f) => requestResult<Blob | undefined>(store.get(f.id)))),
+  ]);
+  if (
+    current !== epoch ||
+    files.some(
+      (f, i) =>
+        refs.has(f.id) || !blobs[i] || signature(describeFile(f.id, blobs[i]!)) !== signature(f),
+    )
+  )
+    throw new Error('附件已发生变化，请重新查看后再清理');
+  for (const f of files) store.delete(f.id);
+  await complete(tx);
+}
+
+export async function storageUsage() {
+  const db = await openDatabase();
+  const tx = db.transaction(backupStores);
+  const metadata: UnusedFile[] = [];
+  db.close();
+  const sizes = new Map<string, number>();
+  // Use Blob metadata only. Never decode images or allocate base64 strings for this view.
+  const scan = new Promise<void>((resolve, reject) => {
+    const request = tx.objectStore(ATTACHMENTS_STORE).openCursor();
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) {
+        resolve();
+        return;
+      }
+      sizes.set(String(cursor.key), cursor.value.size);
+      metadata.push(describeFile(String(cursor.key), cursor.value));
+      cursor.continue();
+    };
+  });
+  const records = readRecords(tx);
+  const [data, refs, epoch, fromMerge] = await Promise.all([
+    records,
+    liveFileIds(tx, records),
+    requestResult<string | undefined>(tx.objectStore(SETTINGS_STORE).get(IMPORT_EPOCH)),
+    requestResult<string[] | undefined>(tx.objectStore(SETTINGS_STORE).get('last-merge-removed')),
+    scan,
+  ]);
+  return {
+    ...summarizeUsage(data, sizes),
+    epoch,
+    fromMerge: new Set(fromMerge),
+    unused: metadata.filter((f) => !refs.has(f.id)),
   };
 }
 
-async function writeBackup(
-  database: IDBDatabase,
-  backup: LifeManualBackup,
-  mode: ImportMode,
-): Promise<void> {
-  const files = backup.attachments.map((file) => ({
-    id: file.id,
-    value: base64ToFile(file.data, file.name || '附件', file.type),
-  }));
-  const transaction = database.transaction(
-    [RECIPES_STORE, DOCUMENTS_STORE, TASKS_STORE, NOTES_STORE, ATTACHMENTS_STORE],
-    'readwrite',
-  );
-  if (mode === 'replace')
-    [RECIPES_STORE, DOCUMENTS_STORE, TASKS_STORE, NOTES_STORE, ATTACHMENTS_STORE].forEach((store) =>
-      transaction.objectStore(store).clear(),
-    );
-  backup.recipes.forEach((item) => transaction.objectStore(RECIPES_STORE).put(item));
-  backup.documents.forEach((item) => transaction.objectStore(DOCUMENTS_STORE).put(item));
-  backup.tasks.forEach((item) => transaction.objectStore(TASKS_STORE).put(item));
-  backup.notes.forEach((item) => transaction.objectStore(NOTES_STORE).put(item));
-  files.forEach((file) => transaction.objectStore(ATTACHMENTS_STORE).put(file.value, file.id));
-  await complete(transaction);
-}
-
-async function containsImportedData(
-  database: IDBDatabase,
-  backup: LifeManualBackup,
-): Promise<boolean> {
-  const groups: Array<[string, Array<{ id: string }>]> = [
-    [RECIPES_STORE, backup.recipes],
-    [DOCUMENTS_STORE, backup.documents],
-    [TASKS_STORE, backup.tasks],
-    [NOTES_STORE, backup.notes],
-    [ATTACHMENTS_STORE, backup.attachments],
-  ];
-  const results = await Promise.all(
-    groups.map(async ([store, items]) => {
-      const keys = (await requestResult(
-        database.transaction(store).objectStore(store).getAllKeys(),
-      )) as IDBValidKey[];
-      const saved = new Set(keys.map(String));
-      return items.every((item) => saved.has(item.id));
-    }),
-  );
-  return results.every(Boolean);
-}
-
-export async function importBackup(backup: LifeManualBackup, mode: ImportMode): Promise<void> {
+// One transaction gives the preview a consistent view, including trashed records.
+async function readSource(compare?: LifeManualBackup) {
   const database = await openDatabase();
-  const previous = await exportBackup();
-  const snapshotTransaction = database.transaction(SETTINGS_STORE, 'readwrite');
-  snapshotTransaction.objectStore(SETTINGS_STORE).put(previous, PRE_IMPORT_BACKUP_KEY);
-  await complete(snapshotTransaction);
-  let committed = false;
+  const tx = database.transaction(backupStores);
+  database.close();
+  const [records, epoch] = await Promise.all([
+    readRecords(tx),
+    requestResult(tx.objectStore(SETTINGS_STORE).get(IMPORT_EPOCH)),
+  ]);
+  const names = attachmentNames([...records.recipes, ...records.documents], records.notes);
+  const store = tx.objectStore(ATTACHMENTS_STORE);
+  const compareIds = compare && new Set(compare.attachments.map((file) => file.id));
+  const results = await Promise.all(
+    [...names]
+      .filter(([id]) => !compareIds || compareIds.has(id))
+      .map(async ([id, name]) => {
+        const file = await requestResult<Blob | undefined>(store.get(id));
+        if (!file) return undefined;
+        return { id, name: name || '附件', type: file.type, blob: file };
+      }),
+  );
+  const files = results.filter((file): file is SourceFile => !!file);
+  const header = {
+    version: CURRENT_BACKUP_VERSION as 4,
+    exportedAt: new Date().toISOString(),
+    ...records,
+  };
+  return { files, header, epoch };
+}
+
+export async function readSnapshot(compare: LifeManualBackup, progress?: Progress) {
+  const { header, files, epoch } = await readSource(compare);
+  const attachments: BackupFile[] = [];
+  for (const [index, { blob, ...info }] of files.entries()) {
+    const parts: string[] = [];
+    await encodeFile(blob, (data) => parts.push(data));
+    attachments.push({ ...info, data: parts.join('') });
+    progress?.(index + 1, files.length);
+  }
+  return { backup: { ...header, attachments }, epoch };
+}
+
+export async function exportBackup(progress?: Progress) {
+  const { header, files } = await readSource();
+  // Validate all records and references before encoding. Data is generated from source Blobs.
+  parseBackup({
+    ...header,
+    attachments: files.map(({ id, name, type }) => ({ id, name, type, data: '' })),
+  });
+  return backupBlob(header, files, progress);
+}
+
+export async function importBackup(
+  incoming: LifeManualBackup,
+  snapshot: Awaited<ReturnType<typeof readSnapshot>>,
+  options: ImportOptions,
+  progress?: Progress,
+): Promise<void> {
+  const backup = planImport(snapshot.backup, incoming, options);
+  const files = await decodeFiles(backup.attachments, progress);
+  await draftQueue.catch(() => undefined);
+  const database = await openDatabase();
+  const tx = database.transaction(backupStores, 'readwrite');
+  database.close();
+  const done = complete(tx);
   try {
-    await writeBackup(database, backup, mode);
-    committed = true;
-    if (!(await containsImportedData(database, backup))) throw new Error('导入结果校验失败');
-  } catch (error) {
-    if (!committed) throw error;
-    try {
-      const savedSnapshot = await requestResult(
-        database.transaction(SETTINGS_STORE).objectStore(SETTINGS_STORE).get(PRE_IMPORT_BACKUP_KEY),
+    const settings = tx.objectStore(SETTINGS_STORE);
+    const [current, epoch] = await Promise.all([
+      readRecords(tx),
+      requestResult(settings.get(IMPORT_EPOCH)),
+    ]);
+    if (
+      epoch !== snapshot.epoch ||
+      groups.some((group) => signature(current[group]) !== signature(snapshot.backup[group]))
+    )
+      throw new Error('预览期间本机记录有变化，请重新选择备份并核对');
+    if (options.mode === 'replace') {
+      for (const group of [...groups, ATTACHMENTS_STORE]) tx.objectStore(group).clear();
+      settings.put(crypto.randomUUID(), DRAFT_EPOCH);
+      clearEditorDrafts(settings, !options.keepDrafts, !options.keepShopping);
+    }
+    if (options.mode === 'merge') {
+      const removed = new Set<string>();
+      for (const group of ['recipes', 'documents', 'notes'] as const) {
+        const prior = new Map<string, Recipe | DocumentItem | NoteEntry>(
+          current[group].map((item) => [item.id, item] as const),
+        );
+        for (const item of backup[group]) {
+          const before = prior.get(item.id);
+          if (before) for (const f of allAttachments(before)) removed.add(f.id);
+        }
+      }
+      settings.put([...removed], 'last-merge-removed');
+    } else settings.delete('last-merge-removed');
+    settings.put(crypto.randomUUID(), IMPORT_EPOCH);
+    settings.delete('pre-import-backup');
+    for (const group of groups) for (const item of backup[group]) tx.objectStore(group).put(item);
+    const attachments = tx.objectStore(ATTACHMENTS_STORE);
+    for (const file of files) attachments.put(file.value, file.id);
+    // Verify before commit: IndexedDB can still roll back records, drafts and files together.
+    const checks = ([...groups, ATTACHMENTS_STORE] as const).map(async (group) => {
+      const keys = new Set(await requestResult(tx.objectStore(group).getAllKeys()));
+      const entries = backup[group];
+      return (
+        entries.every((item) => keys.has(item.id)) &&
+        (options.mode !== 'replace' || keys.size === entries.length)
       );
-      const rollbackBackup = parseBackup(savedSnapshot ?? previous);
-      await writeBackup(database, rollbackBackup, 'replace');
-      if (!(await containsImportedData(database, rollbackBackup)))
-        throw new Error('回滚结果校验失败');
-    } catch {
-      throw new Error('导入失败，自动回滚也未能完成，请重新载入应用并检查数据');
-    }
-    throw new Error(`导入失败，已恢复导入前的数据。${error instanceof Error ? error.message : ''}`);
-  } finally {
+    });
+    if (!(await Promise.all(checks)).every(Boolean)) throw new Error('导入结果校验失败');
+    await done;
+    announceChange(options.mode === 'replace' ? 'reset' : 'records');
+  } catch (error) {
     try {
-      const cleanup = database.transaction(SETTINGS_STORE, 'readwrite');
-      cleanup.objectStore(SETTINGS_STORE).delete(PRE_IMPORT_BACKUP_KEY);
-      await complete(cleanup);
+      tx.abort();
     } catch {
-      /* 临时快照会在下次导入时覆盖，不影响本次导入结果 */
+      /* Already aborted by IndexedDB. */
     }
+    await done.catch(() => undefined);
+    throw error;
   }
 }
 
-export async function getAttachmentUrl(id: string): Promise<string | undefined> {
+export async function getAttachmentBlob(id: string): Promise<Blob | undefined> {
   const database = await openDatabase();
-  const file = (await requestResult(
-    database.transaction(ATTACHMENTS_STORE).objectStore(ATTACHMENTS_STORE).get(id),
-  )) as Blob | undefined;
+  const request = database.transaction(ATTACHMENTS_STORE).objectStore(ATTACHMENTS_STORE).get(id);
+  database.close();
+  return requestResult<Blob | undefined>(request);
+}
+
+export async function getAttachmentUrl(id: string): Promise<string | undefined> {
+  const file = await getAttachmentBlob(id);
   return file ? URL.createObjectURL(file) : undefined;
 }
 
@@ -884,6 +1120,7 @@ export async function getAttachmentFiles(items: Attachment[]): Promise<PendingAt
       return { ...item, file };
     }),
   );
+  database.close();
   return files.filter((file): file is PendingAttachment => file !== undefined);
 }
 

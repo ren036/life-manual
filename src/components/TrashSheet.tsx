@@ -1,4 +1,5 @@
-import { ActionIcon, Button, Drawer, Group, Paper, Stack, Text, ThemeIcon } from '@mantine/core';
+import { Drawer } from './BackLayers';
+import { ActionIcon, Button, Group, Paper, Stack, Text, ThemeIcon } from '@mantine/core';
 import { BookHeart, CheckSquare, FileText, RotateCcw, Trash2, Utensils } from 'lucide-react';
 import { trashDaysRemaining } from '../dataSafety';
 import type { TrashEntry } from '../types';
@@ -55,7 +56,7 @@ export function TrashSheet({
                   <CheckSquare size={18} />
                 )}
               </ThemeIcon>
-              <Stack gap={1} flex={1}>
+              <Stack gap={1} flex={1} miw={0}>
                 <Text fw={650} lineClamp={1}>
                   {entry.item.title}
                 </Text>
@@ -65,14 +66,16 @@ export function TrashSheet({
               </Stack>
               <Group gap={2} wrap="nowrap">
                 <ActionIcon
+                  size={44}
                   variant="light"
-                  color="blue"
+                  color="pine"
                   onClick={() => onRestore(entry)}
                   aria-label={`恢复：${entry.item.title}`}
                 >
                   <RotateCcw size={17} />
                 </ActionIcon>
                 <ActionIcon
+                  size={44}
                   variant="subtle"
                   color="red"
                   onClick={() => onDelete(entry)}

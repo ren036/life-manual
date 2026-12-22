@@ -1,3 +1,4 @@
+import { EditConflict } from '../storage/revisions';
 import { Fieldset, Stack, Text, Textarea, TextInput, Title } from '@mantine/core';
 import { useRef, useState, type SetStateAction } from 'react';
 import { useEditorDraft } from '../hooks/useEditorDraft';
@@ -25,7 +26,7 @@ export function CookingRecordSheet(props: Props) {
   ) : null;
 }
 
-function CookingEditor({ open, recipeTitle, recipeId, initialRecord, onClose, onSave }: Props) {
+function CookingEditor({ recipeTitle, recipeId, initialRecord, onClose, onSave }: Props) {
   const draft = useEditorDraft(
     'cooking:' + recipeId + ':' + (initialRecord?.id || 'new'),
     {
@@ -34,6 +35,7 @@ function CookingEditor({ open, recipeTitle, recipeId, initialRecord, onClose, on
       files: (initialRecord ? [...initialRecord.attachments] : []) as DraftAttachment[],
     },
     initialRecord,
+    { store: 'recipes', id: recipeId, logId: initialRecord?.id },
   );
   const { date, notes, files } = draft.value;
   const setDate = (value: string) => draft.setField('date', value);
@@ -45,10 +47,7 @@ function CookingEditor({ open, recipeTitle, recipeId, initialRecord, onClose, on
   const savingRef = useRef(false);
 
   async function submit() {
-    if ((!files.length && !notes.trim()) || savingRef.current || attachmentBusy || !draft.ready) {
-      if (!files.length && !notes.trim()) setError('写一点心得或添加照片后再保存。');
-      return;
-    }
+    if (!date || savingRef.current || attachmentBusy || !draft.ready) return;
     savingRef.current = true;
     setSaving(true);
     setError('');
@@ -65,8 +64,12 @@ function CookingEditor({ open, recipeTitle, recipeId, initialRecord, onClose, on
       );
       await onSave(record, pending);
       await draft.complete();
-    } catch {
-      setError('保存失败，内容已保留。请检查设备存储空间后重试。');
+    } catch (error) {
+      setError(
+        error instanceof EditConflict
+          ? error.message
+          : '保存失败，内容已保留。请检查设备存储空间后重试。',
+      );
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -81,7 +84,7 @@ function CookingEditor({ open, recipeTitle, recipeId, initialRecord, onClose, on
       }}
       onSave={() => void submit()}
       saveLabel={initialRecord ? '保存修改' : '保存本次记录'}
-      canSave={!!date && (!!files.length || !!notes.trim()) && !attachmentBusy}
+      canSave={!!date && !attachmentBusy}
       busy={saving || attachmentBusy}
       error={error}
       title={

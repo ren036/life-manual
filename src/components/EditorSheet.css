@@ -1,4 +1,5 @@
 .mantine-Drawer-content.editor-sheet {
+  --editor-padding: clamp(16px, 5vw, 28px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -23,13 +24,13 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: 4px var(--mantine-spacing-md) var(--mantine-spacing-md);
+  padding: 4px var(--editor-padding) 24px;
   scroll-padding-block: 12px;
 }
 
 .editor-sheet__footer {
   flex-shrink: 0;
-  padding: 6px var(--mantine-spacing-md) max(12px, env(safe-area-inset-bottom));
+  padding: 6px var(--editor-padding) max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--mantine-color-default-border);
   background: var(--app-surface);
 }
@@ -50,4 +51,46 @@
 
 .editor-categories .mantine-Chip-label {
   min-height: 36px;
+}
+
+.editor-sheet__scroll {
+  background: var(--app-bg);
+}
+.editor-sheet__scroll .editor-options {
+  border-top: 1px solid var(--app-line);
+  padding-top: 4px;
+}
+.editor-sheet__scroll .editor-options > summary {
+  font-weight: 600;
+  color: var(--app-accent);
+  font-size: 15px;
+  min-height: 46px;
+}
+.editor-sheet__scroll .editor-options[open] > summary {
+  margin-bottom: 10px;
+}
+.editor-sheet__footer .mantine-Button-root[type='submit'] {
+  height: 48px;
+  border-radius: 14px;
+}
+.editor-sheet__footer .mantine-Text-root {
+  min-width: 0;
+  line-height: 1.4;
+}
+.editor-sheet__footer .mantine-Button-root {
+  flex-shrink: 0;
+}
+.editor-sheet__scroll .mantine-SegmentedControl-label {
+  min-height: 36px;
+  display: grid;
+  place-items: center;
+}
+.editor-sheet__scroll .mantine-SegmentedControl-root {
+  max-width: 100%;
+}
+@media (max-width: 375px) {
+  .editor-sheet__scroll .mantine-SegmentedControl-label {
+    padding-inline: 2px;
+    font-size: 12px;
+  }
 }

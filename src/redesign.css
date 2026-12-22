@@ -1,168 +1,22 @@
-/* A quiet workspace: navigation, open content, and fine dividing rules. */
+/* Shared workspace and library controls */
 .app-shell {
-  display: grid;
-  grid-template-columns: 244px minmax(0, 1fr);
   min-height: 100dvh;
   background: var(--app-bg);
 }
 .app-workspace {
   min-width: 0;
 }
-.app-sidebar {
-  display: flex;
-  flex-direction: column;
-  position: sticky;
-  top: 0;
-  height: 100dvh;
-  padding: 36px 20px 22px;
-  border-right: 1px solid var(--app-line);
-  background: var(--app-sidebar);
-}
-.sidebar-brand,
-.topbar-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0;
-  border: 0;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-}
-.sidebar-brand {
-  padding-left: 8px;
-}
-.brand-symbol {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 44px;
-  color: var(--app-on-accent);
-  background: var(--app-accent);
-  border-radius: 7px 11px 11px 7px;
-  box-shadow: inset 3px 0 0 rgb(255 255 255 / 20%);
-}
-.sidebar-brand > span:last-child {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: 0.025em;
-}
-.sidebar-search {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  margin: 38px 4px 32px;
-  padding: 0 12px;
-  border: 1px solid var(--app-line);
-  border-radius: 7px;
-  color: var(--app-muted);
-  background: var(--app-surface);
-  font-size: 14px;
-  cursor: pointer;
-}
-.sidebar-section-label {
-  margin: 0 14px 13px;
-  color: var(--app-muted);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-}
-.app-sidebar nav {
-  display: grid;
-  gap: 6px;
-}
-.app-sidebar nav button,
-.sidebar-settings {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 47px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--app-muted);
-  font-size: 15px;
-  text-align: left;
-  cursor: pointer;
-}
-.app-sidebar nav button[aria-current],
-.sidebar-settings[aria-current] {
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
-  font-weight: 600;
-}
-.sidebar-count {
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.sidebar-tools {
-  display: grid;
-  margin-top: 17px;
-  padding-top: 17px;
-  border-top: 1px solid var(--app-line);
-}
-.sidebar-footer {
-  margin-top: auto;
-  padding-top: 40px;
-}
-.sidebar-settings {
-  width: 100%;
-}
-.sidebar-storage {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 19px 14px 0;
-  padding-top: 19px;
-  border-top: 1px solid var(--app-line);
-  font-size: 12px;
-  color: var(--app-muted);
-}
-.mobile-navigation {
-  display: none;
-}
 .app-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  height: 72px;
-  padding: 0 clamp(28px, 4vw, 72px);
-  border-bottom: 1px solid var(--app-line);
-  background: var(--app-header);
-  backdrop-filter: blur(12px);
 }
-.topbar-brand {
-  display: none;
-}
-.topbar-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  font-size: 13px;
-  color: var(--app-muted);
-}
-.topbar-breadcrumb > span:nth-child(2) {
-  opacity: 0.4;
-}
-.topbar-breadcrumb strong {
-  color: var(--app-ink);
-  font-weight: 500;
-}
-.topbar-local {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding-right: 15px;
-  margin-right: 10px;
-  border-right: 1px solid var(--app-line);
-  color: var(--app-muted);
-  font-size: 12px;
+.backup-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mantine-color-orange-6);
 }
 .app-topbar .mantine-ActionIcon-root {
   color: var(--app-muted);
@@ -185,10 +39,11 @@
 }
 .page-heading h1 {
   margin: 0;
-  font-size: clamp(28px, 2.5vw, 36px);
+  font-size: clamp(28px, 3.2vw, 40px);
   font-weight: 650;
   line-height: 1.4;
   letter-spacing: -0.035em;
+  white-space: nowrap;
 }
 .page-eyebrow {
   margin: 0 0 10px;
@@ -205,6 +60,7 @@
 .app-page .mantine-Button-root {
   min-height: 44px;
   font-size: 14px;
+  border-radius: 12px;
 }
 .app-page .mantine-Input-input {
   font-size: 16px;
@@ -225,18 +81,16 @@
 
 .page-title-line {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: baseline;
+  gap: 10px;
   min-width: 0;
 }
 .page-heading-count {
   color: var(--app-muted);
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-}
-.library-sort-icon {
-  display: none;
+  white-space: nowrap;
 }
 .library-announcement {
   position: absolute;
@@ -291,7 +145,6 @@
   color: var(--app-muted);
 }
 .library-icon-button,
-.library-sort-button,
 .library-cancel {
   display: inline-flex;
   align-items: center;
@@ -349,13 +202,14 @@
   border-bottom: 2px solid transparent;
   background: none;
   color: var(--app-muted);
-  font-size: 14px;
+  font-size: 15px;
   cursor: pointer;
 }
 .library-tabs button[aria-pressed='true'] {
   border-bottom-color: var(--app-accent);
   color: var(--app-accent);
   font-weight: 600;
+  border-bottom-width: 3px;
 }
 .library-tabs button span {
   font-size: 12px;
@@ -365,11 +219,6 @@
 }
 .library-tabs button:focus-visible {
   outline-offset: -4px;
-}
-.library-sort-button {
-  flex-shrink: 0;
-  padding: 0 2px 0 10px;
-  font-size: 13px;
 }
 .library-active-filter {
   margin: 10px 0 0;
@@ -477,6 +326,11 @@
   .recipe-entry:hover .recipe-entry-image {
     filter: brightness(0.97);
   }
+  .library-add:hover,
+  [data-empty-collection] > button:hover,
+  .recipe-actions button[data-variant='filled']:hover {
+    background: var(--pine-hover);
+  }
 }
 
 .record-list,
@@ -496,7 +350,7 @@
   text-align: left;
   cursor: pointer;
 }
-.recipe-entry-image > img {
+.recipe-entry-image img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -542,7 +396,7 @@
 }
 .record-bookmark {
   flex-shrink: 0;
-  color: var(--app-accent);
+  color: var(--clay);
 }
 .record-row--note .record-summary {
   -webkit-line-clamp: 2;
@@ -561,9 +415,6 @@
 }
 .record-audio {
   gap: 4px;
-}
-.record-overdue {
-  color: light-dark(#ad302b, #ff9d96);
 }
 .record-thumbnail {
   flex-shrink: 0;
@@ -587,10 +438,10 @@
 }
 .empty-library .library-illustration {
   display: block;
-  width: 220px;
+  width: min(340px, 88%, 45dvh);
   max-width: 100%;
-  height: 156px;
-  margin: 0 auto 24px;
+  height: auto;
+  margin: 0 auto 22px;
 }
 .empty-library > svg:not(.library-illustration) {
   margin: 20px 0;
@@ -599,36 +450,38 @@
 .empty-library h2 {
   margin: 0;
   color: var(--app-ink);
-  font-size: 21px;
+  font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.6;
 }
 .empty-library p {
   max-width: 360px;
-  margin: 12px auto 24px;
-  font-size: 14px;
-  line-height: 1.9;
+  margin: 8px auto 0;
+  font-size: 15px;
+  line-height: 1.7;
+  text-wrap: balance;
 }
 .empty-library .mantine-Button-root {
   margin-top: 20px;
   padding-inline: 21px;
-  border-radius: 7px;
+  border-radius: 12px;
 }
 .library-start-options {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
+  margin-top: 18px;
 }
 .library-start-options button {
   display: flex;
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  padding: 0 16px;
+  padding: 0 12px;
   border: 1px solid var(--app-line);
-  border-radius: 6px;
+  border-radius: 12px;
   color: var(--app-accent);
   background: none;
   cursor: pointer;
@@ -694,7 +547,7 @@
 
 /* Reading view */
 .detail-page {
-  max-width: 920px;
+  max-width: 980px;
 }
 .detail-toolbar,
 .detail-toolbar > div {
@@ -719,7 +572,7 @@
 }
 .record-detail-header h1,
 .note-detail h1 {
-  margin: 12px 0;
+  margin: 4px 0 8px;
   font-size: 34px;
   font-weight: 650;
   letter-spacing: -0.035em;
@@ -727,8 +580,8 @@
   overflow-wrap: anywhere;
 }
 .record-detail-header .mantine-Badge-root {
-  --badge-bg: var(--app-surface-soft);
-  --badge-color: var(--app-muted);
+  --badge-bg: var(--app-warning-soft);
+  --badge-color: var(--app-warning);
   font-weight: 500;
 }
 .detail-section {
@@ -773,7 +626,7 @@
 }
 .note-body {
   padding: 10px 0 36px;
-  font-size: 17px;
+  font-size: 18px;
   line-height: 2;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -791,6 +644,7 @@
 }
 .profile-section-title {
   margin: 32px 0 8px;
+  color: var(--clay);
   font-size: 14px;
   font-weight: 600;
 }
@@ -813,7 +667,7 @@
   font-weight: 500;
 }
 .settings-content {
-  gap: 0 !important;
+  gap: 9px !important;
 }
 .settings-content > .mantine-Paper-root {
   margin: 0;
@@ -832,12 +686,15 @@
 }
 .settings-action .mantine-ThemeIcon-root,
 .settings-content > .mantine-Paper-root .mantine-ThemeIcon-root {
-  background: none;
-  color: var(--app-muted);
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
 }
 .settings-action .mantine-Text-root:first-child {
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 600;
 }
 .settings-action .mantine-Text-root + .mantine-Text-root {
   margin-top: 4px;
@@ -846,14 +703,14 @@
 }
 .settings-content .mantine-Progress-root {
   height: 4px;
-  margin: 16px 0 0 46px;
-  background: var(--app-surface-soft);
+  margin: 12px 0 0 50px;
+  background: var(--app-line);
 }
 .danger-options {
   margin: 20px 0;
 }
 .danger-options > summary,
-.note-options summary {
+.editor-options > summary {
   display: flex;
   align-items: center;
   min-height: 44px;
@@ -862,13 +719,13 @@
   cursor: pointer;
 }
 .danger-options > summary::before,
-.note-options summary::before {
+.editor-options summary::before {
   content: '+';
   margin-right: 10px;
   font-size: 18px;
 }
 .danger-options[open] > summary::before,
-.note-options[open] summary::before {
+.editor-options[open] summary::before {
   content: '−';
 }
 .danger-options > .settings-action {
@@ -879,7 +736,8 @@
 }
 .task-page .mantine-Input-input {
   min-height: 44px;
-  background: var(--app-surface-soft);
+  background: var(--app-surface);
+  border-radius: 14px;
   border-color: var(--app-line);
 }
 .task-summary {
@@ -895,6 +753,7 @@
   font-weight: 600;
 }
 .task-page article.mantine-Paper-root {
+  background: transparent;
   padding: 18px 4px;
   border: 0;
   border-bottom: 1px solid var(--app-line);
@@ -911,15 +770,6 @@
   justify-content: center;
   min-height: 36px;
 }
-.filter-chips {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  gap: 6px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-}
 .mantine-Drawer-content.editor-sheet,
 .editor-sheet__header,
 .editor-sheet__footer {
@@ -932,15 +782,8 @@
 @media (hover: hover) {
   .record-row:hover,
   .settings-action:hover,
-  .library-icon-button:hover,
-  .library-sort-button:hover,
-  .sidebar-search:hover,
-  .sidebar-settings:hover {
+  .library-icon-button:hover {
     background: var(--app-surface-soft);
-  }
-  .app-sidebar nav button:not([aria-current]):hover {
-    color: var(--app-ink);
-    background: var(--app-line);
   }
   .library-tabs button:hover {
     color: var(--app-accent);
@@ -953,34 +796,69 @@
 button:active:not(:disabled) {
   opacity: 0.8;
 }
+.app-topbar .mantine-Button-root {
+  color: var(--app-ink);
+}
+.page-heading h1,
+.recipe-intro h1,
+.record-detail-header h1,
+.note-detail h1,
+.detail-section h2,
+.empty-library h2,
+.detail-section .mantine-Title-root {
+  font-family: var(--app-heading);
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  color: var(--app-ink);
+}
+.library-search .mantine-Input-input,
+.library-filter {
+  border-radius: 14px;
+  background: var(--app-surface);
+  border: 1px solid var(--app-line);
+  color: var(--app-ink);
+}
+.library-filter[data-active],
+.library-search .mantine-Input-input:focus {
+  color: var(--app-accent);
+  border-color: var(--app-accent);
+}
+.empty-library[data-empty-collection] {
+  padding: clamp(22px, 7vh, 90px) 0 34px;
+}
+.app-page [data-empty-collection] > .mantine-Button-root {
+  margin-top: 26px;
+  min-width: 158px;
+  min-height: 48px;
+  font-size: 16px;
+  background: var(--app-accent);
+  color: var(--app-on-accent);
+}
+.recipe-tools .mantine-Button-root,
+.detail-section .mantine-Button-root {
+  color: var(--app-accent);
+}
+.detail-section .mantine-Title-root {
+  font-size: 22px;
+}
+.detail-section img {
+  border-radius: 16px;
+}
+.detail-section .mantine-SimpleGrid-root:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.detail-section .mantine-SimpleGrid-root:has(> :only-child) img {
+  max-height: none !important;
+}
 @media (min-width: 1600px) {
   .recipe-list {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .app-shell {
-    grid-template-columns: 272px minmax(0, 1fr);
-  }
-  .app-sidebar {
-    padding-inline: 28px;
   }
   .app-page {
     padding-top: 60px;
   }
 }
 @media (max-width: 1100px) and (min-width: 900px) {
-  .app-shell {
-    grid-template-columns: 210px minmax(0, 1fr);
-  }
-  .app-sidebar {
-    padding-inline: 14px;
-  }
-  .sidebar-brand {
-    gap: 9px;
-    padding-left: 4px;
-  }
-  .sidebar-brand > span:last-child {
-    font-size: 18px;
-  }
   .library-tabs {
     gap: 18px;
   }
@@ -998,35 +876,6 @@ button:active:not(:disabled) {
   body {
     background: var(--app-bg);
   }
-  .app-shell {
-    display: block;
-  }
-  .app-sidebar,
-  .topbar-breadcrumb,
-  .topbar-local {
-    display: none;
-  }
-  .app-topbar {
-    height: calc(52px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0
-      max(20px, env(safe-area-inset-left));
-    border-bottom-color: transparent;
-  }
-  .app-topbar:not(.app-topbar--main) {
-    border-bottom-color: var(--app-line);
-  }
-  .topbar-brand {
-    display: flex;
-    gap: 8px;
-    color: var(--app-muted);
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .topbar-brand > svg {
-    width: 19px;
-    height: 19px;
-    color: var(--app-accent);
-  }
   .app-topbar .mantine-ActionIcon-root {
     width: 44px;
     height: 44px;
@@ -1038,14 +887,14 @@ button:active:not(:disabled) {
   }
   .page-heading {
     min-height: 44px;
-    gap: 12px;
+    gap: 6px;
     margin-bottom: 18px;
   }
   .page-heading h1 {
     font-size: 28px;
     line-height: 1.3;
-    font-weight: 650;
-    letter-spacing: -0.035em;
+    font-weight: 700;
+    letter-spacing: 0.015em;
   }
   .page-heading-count {
     font-size: 14px;
@@ -1059,7 +908,7 @@ button:active:not(:disabled) {
   }
   .library-add {
     padding-inline: 14px;
-    border-radius: 8px;
+    border-radius: 12px;
   }
   .library-controls {
     gap: 8px;
@@ -1069,14 +918,15 @@ button:active:not(:disabled) {
     height: 44px;
     padding-left: 38px;
     font-size: 16px;
-    border-radius: 8px;
+    border-radius: 14px;
   }
   .library-filter {
     width: 44px;
     min-height: 44px;
     padding: 0;
     border: 0;
-    background: none;
+    background: var(--app-surface-soft);
+    border-color: transparent;
   }
   .library-filter > span {
     display: none;
@@ -1091,19 +941,7 @@ button:active:not(:disabled) {
   }
   .library-tabs button {
     min-height: 46px;
-    font-size: 14px;
-  }
-  .library-sort-button {
-    width: 44px;
-    min-height: 44px;
-    padding: 0;
-  }
-  .library-sort-button > span,
-  .library-sort-chevron {
-    display: none;
-  }
-  .library-sort-icon {
-    display: block;
+    font-size: 15px;
   }
   .library-active-filter {
     margin: 12px 0;
@@ -1145,9 +983,9 @@ button:active:not(:disabled) {
     padding: 48px 8px 40px;
   }
   .empty-library .library-illustration {
-    width: 144px;
-    height: 102px;
-    margin-bottom: 16px;
+    width: min(340px, 88%, 45dvh);
+    height: auto;
+    margin: 0 auto 22px;
   }
   .empty-library > svg:not(.library-illustration) {
     width: 32px;
@@ -1155,60 +993,12 @@ button:active:not(:disabled) {
     margin: 4px 0 16px;
   }
   .empty-library h2 {
-    font-size: 16px;
-    font-weight: 500;
-    color: var(--app-muted);
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--app-ink);
   }
   .empty-library .mantine-Button-root {
     margin-top: 18px;
-  }
-  .mobile-navigation {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    position: fixed;
-    inset: auto 0 0;
-    z-index: 30;
-    gap: 12px;
-    padding: 4px max(20px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom))
-      max(20px, env(safe-area-inset-left));
-    border-top: 1px solid var(--app-line);
-    background: var(--app-header);
-    backdrop-filter: blur(14px);
-  }
-  .mobile-navigation button {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    gap: 4px;
-    min-height: 52px;
-    padding: 5px 0 3px;
-    border: 0;
-    background: none;
-    color: var(--app-muted);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .mobile-navigation button > svg {
-    width: 22px;
-    height: 22px;
-  }
-  .mobile-navigation button[aria-current] {
-    color: var(--app-accent);
-    font-weight: 600;
-  }
-  .mobile-navigation button[aria-current]::before {
-    content: '';
-    position: absolute;
-    top: -4px;
-    width: 20px;
-    height: 2px;
-    border-radius: 0 0 2px 2px;
-    background: var(--app-accent);
-  }
-  .mobile-navigation button[aria-current] svg {
-    stroke-width: 1.9;
   }
   .shopping-selection {
     bottom: calc(74px + env(safe-area-inset-bottom));
@@ -1221,23 +1011,22 @@ button:active:not(:disabled) {
     font-size: 27px;
   }
   .detail-page {
-    padding-top: 22px;
+    padding-top: 16px;
   }
   .detail-section {
     padding-block: 22px;
   }
   .note-body {
-    font-size: 16px;
-    line-height: 1.9;
+    font-size: 17px;
+    line-height: 1.95;
   }
   .profile-page {
     max-width: none;
   }
   .profile-section-title {
     margin: 24px 0 4px;
-    color: var(--app-muted);
-    font-size: 13px;
-    font-weight: 500;
+    font-size: 14px;
+    font-weight: 600;
   }
   .profile-preferences {
     gap: 14px;
@@ -1257,7 +1046,13 @@ button:active:not(:disabled) {
     font-size: 12px;
   }
   .settings-content .mantine-Progress-root {
-    margin-left: 44px;
+    margin-left: 50px;
+  }
+  .detail-section .mantine-Title-root {
+    font-size: 20px;
+  }
+  .library-filter[data-active] {
+    background: var(--app-accent-soft);
   }
 }
 @media (max-width: 359px) {
@@ -1313,5 +1108,329 @@ button:active:not(:disabled) {
     scroll-behavior: auto !important;
     animation: none !important;
     transition: none !important;
+  }
+}
+
+.pick-recipe {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  background: none;
+  color: var(--app-accent);
+  border: 0;
+  min-height: 44px;
+  padding: 0 2px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+}
+.picked-recipe {
+  width: min(230px, 34dvh, 72vw);
+  margin-inline: auto;
+}
+.picked-recipe .recipe-entry-title {
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  font-size: 18px;
+}
+@media (max-width: 430px) {
+  .library-viewbar:has(.pick-recipe) .library-tabs {
+    gap: clamp(8px, 4vw, 18px);
+  }
+}
+
+.attachment-preview {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.attachment-preview > img {
+  min-width: 0;
+  min-height: 0;
+}
+
+.grocery-row {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--app-line);
+  overflow-wrap: anywhere;
+}
+.grocery-row .mantine-Checkbox-label {
+  cursor: pointer;
+}
+
+@media (max-width: 899px) {
+  .mantine-Notifications-root[data-position='bottom-center'] {
+    bottom: calc(80px + env(safe-area-inset-bottom));
+  }
+}
+
+.expiry-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  font-size: 14px;
+  cursor: pointer;
+}
+.expiry-notice span {
+  flex: 1;
+  text-align: left;
+}
+@media (max-width: 374px) {
+  .page-heading h1 {
+    font-size: 24px;
+  }
+  .page-title-line {
+    gap: 4px;
+  }
+  .library-add {
+    padding-inline: 10px;
+  }
+  .library-tabs button {
+    font-size: 13px;
+  }
+  .library-viewbar:has(.pick-recipe) .library-tabs {
+    gap: 10px;
+  }
+}
+
+/* File and journal lists */
+.record-symbol {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 58px;
+  flex: none;
+  border-radius: 14px;
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+  overflow: hidden;
+}
+.record-symbol--note {
+  background: var(--app-surface-soft);
+  color: var(--app-ink);
+}
+.record-symbol--recipe,
+.record-symbol[data-saved] {
+  background: var(--app-warning-soft);
+  color: var(--clay);
+}
+.record-symbol svg {
+  stroke-width: 1.6;
+}
+.record-meta {
+  overflow-wrap: anywhere;
+}
+.record-category {
+  color: var(--app-accent);
+}
+.record-row--note:has(.journal-date) {
+  align-items: flex-start;
+}
+.journal-date {
+  display: grid;
+  justify-items: center;
+  flex: none;
+  width: 48px;
+  border-right: 1px solid var(--app-line);
+  padding: 2px 13px 4px 0;
+  font-size: 13px;
+  gap: 4px;
+  color: var(--app-muted);
+  line-height: 1.2;
+}
+.journal-date strong {
+  color: var(--app-accent);
+  font:
+    normal 28px/1 Georgia,
+    serif;
+}
+.record-row--note .record-title {
+  font-family: var(--app-heading);
+  font-weight: 700;
+  font-size: 19px;
+}
+.record-row--note .record-summary {
+  font-size: 15px;
+  line-height: 1.75;
+}
+.record-row--note .record-thumbnail {
+  align-self: center;
+  border-radius: 14px;
+  width: clamp(62px, 19vw, 100px);
+  height: auto;
+  aspect-ratio: 1;
+}
+.record-row--note .record-category,
+.note-mood {
+  color: var(--clay);
+}
+.record-row--note .record-copy {
+  gap: 7px;
+}
+.record-meta [data-expiry='expiring'] {
+  color: var(--app-warning);
+  font-weight: 600;
+}
+.record-meta [data-expiry='expired'] {
+  color: var(--app-danger);
+  font-weight: 600;
+}
+.expiry-notice {
+  background: var(--app-warning-soft);
+  color: var(--app-warning);
+  border-radius: 14px;
+  font-size: 14px;
+}
+.record-detail-header .detail-metadata .mantine-Text-root:first-child {
+  color: var(--clay);
+  font-weight: 600;
+}
+.document-expiry {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  margin-bottom: 22px;
+  border-radius: 14px;
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+  font-size: 14px;
+}
+.document-expiry[data-expiry='expiring'] {
+  color: var(--app-warning);
+  background: var(--app-warning-soft);
+}
+.document-expiry[data-expiry='expired'] {
+  color: var(--app-danger);
+  background: color-mix(in srgb, var(--app-danger) 10%, var(--app-bg));
+}
+.document-expiry time {
+  display: block;
+  font-size: 17px;
+  color: var(--app-ink);
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.document-expiry strong {
+  margin-left: auto;
+  text-align: right;
+}
+.note-detail {
+  max-width: 720px;
+  margin-inline: auto;
+}
+.note-detail h1 {
+  margin-block: 14px 10px;
+}
+.note-detail .detail-kicker {
+  color: var(--app-accent);
+  font-size: 14px;
+}
+.note-detail .detail-date {
+  border-bottom: 1px solid var(--app-line);
+  padding-bottom: 20px;
+  margin-bottom: 16px;
+}
+.note-detail img {
+  border-radius: 16px;
+}
+.note-detail .mantine-SimpleGrid-root:has(> :only-child) img {
+  max-height: none !important;
+}
+.note-detail audio {
+  border-radius: 18px;
+}
+.profile-page,
+.task-page {
+  max-width: 780px;
+  margin-inline: auto;
+}
+.profile-preferences > svg {
+  box-sizing: content-box;
+  padding: 9px;
+  border-radius: 12px;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
+.settings-arrow {
+  flex: none;
+  color: var(--app-muted);
+  margin-left: auto;
+}
+.settings-action .mantine-Stack-root {
+  min-width: 0;
+}
+.settings-action[data-tone='red'] .mantine-ThemeIcon-root {
+  color: var(--app-danger);
+  background: color-mix(in srgb, var(--app-danger) 10%, var(--app-bg));
+}
+.settings-action[data-tone='orange'] .mantine-ThemeIcon-root {
+  color: var(--app-warning);
+  background: var(--app-warning-soft);
+}
+.settings-hint {
+  line-height: 1.75;
+}
+.settings-content > .mantine-Paper-root > .mantine-Group-root {
+  flex-wrap: nowrap;
+}
+.settings-content > .mantine-Paper-root .mantine-Stack-root {
+  min-width: 0;
+}
+.settings-content .mantine-Progress-root {
+  background: var(--app-line);
+}
+.danger-options > summary {
+  font-weight: 600;
+}
+.task-summary {
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--app-surface-soft);
+}
+.task-page article .mantine-Text-root[style*='font-weight'] {
+  font-family: var(--app-heading);
+  font-size: 18px;
+}
+@media (max-width: 374px) {
+  .journal-date {
+    width: 37px;
+    padding-right: 8px;
+  }
+  .journal-date strong {
+    font-size: 24px;
+  }
+  .document-expiry {
+    padding: 12px;
+    gap: 9px;
+  }
+  .document-expiry strong,
+  .expiry-notice {
+    font-size: 13px;
+  }
+  .record-row {
+    gap: 10px;
+  }
+  .record-symbol {
+    width: 44px;
+    height: 50px;
+  }
+  .library-tabs {
+    gap: 16px;
   }
 }

@@ -1,5 +1,7 @@
+import { formatBytes } from '../storage/usage';
 import {
   ActionIcon,
+  Checkbox,
   AspectRatio,
   Button,
   Center,
@@ -12,14 +14,15 @@ import {
   Stack,
   Text,
 } from '@mantine/core';
-import { Camera, Crop, FilePlus2, FileText, X } from 'lucide-react';
+import { lazy, Suspense } from 'react';
+import { Scan, Camera, Crop, FilePlus2, FileText, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { optimizeAttachments } from '../imageCompression';
 import { getAttachmentFiles } from '../storage/database';
 import { AttachmentPreview } from './AttachmentPreview';
 import { ImageCropDialog } from './ImageCropDialog';
 import type { DraftAttachment } from '../types';
-function LocalPreview({ file }: { file: File }) {
+export function LocalPreview({ file }: { file: File }) {
   const [url, setUrl] = useState('');
   useEffect(() => {
     const value = URL.createObjectURL(file);
@@ -28,15 +31,20 @@ function LocalPreview({ file }: { file: File }) {
   }, [file]);
   return <Image src={url || undefined} alt={file.name} w="100%" h="100%" fit="cover" />;
 }
+const PhotoSession = lazy(async () => ({ default: (await import('./PhotoSession')).PhotoSession }));
 export function AttachmentPicker({
   files,
   onChange,
   label,
   imagesOnly = false,
+  allowOriginal = false,
   destinations,
   onMove,
+  coverId,
+  onCoverChange,
   onReturn,
   enableCamera = false,
+  photoGuide = 'top',
   showHint = true,
   onBusyChange,
 }: {
@@ -44,14 +52,23 @@ export function AttachmentPicker({
   onChange: (files: DraftAttachment[]) => void;
   label: string;
   imagesOnly?: boolean;
+  allowOriginal?: boolean;
   destinations?: { id: string; label: string }[];
+  coverId?: string;
+  onCoverChange?: (id?: string) => void;
   onMove?: (attachmentId: string, stepId?: string) => void;
   onReturn?: (attachmentId: string) => void;
   enableCamera?: boolean;
+  photoGuide?: string;
   showHint?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
   const [error, setError] = useState('');
+  const resetFiles = useRef<() => void>(null);
+  const resetCamera = useRef<() => void>(null);
+  const [assisting, setAssisting] = useState(false);
+  const [original, setOriginal] = useState(!imagesOnly);
+  const uploadSize = files.reduce((sum, f) => sum + (f.file?.size ?? 0), 0);
   const [movingId, setMovingId] = useState<string>();
   const [processing, setProcessing] = useState(false);
   const [cropping, setCropping] = useState<{
@@ -81,7 +98,7 @@ export function AttachmentPicker({
     processingRef.current = true;
     setProcessing(true);
     try {
-      const optimized = await optimizeAttachments(selected);
+      const optimized = original ? selected : await optimizeAttachments(selected);
       if (!activeRef.current) return;
       onChange([
         ...filesRef.current,
@@ -130,14 +147,16 @@ export function AttachmentPicker({
     if (!cropping) return;
     if (cropping.attachmentId) {
       if (file) {
-        const [optimized] = await optimizeAttachments([file]);
+        const [optimized] = original ? [file] : await optimizeAttachments([file]);
         if (!activeRef.current) return;
         // A new ID keeps the saved attachment intact until the record is saved.
+        const newId = crypto.randomUUID();
+        if (coverId === cropping.attachmentId) onCoverChange?.(newId);
         onChange(
           filesRef.current.map((item) =>
             item.id === cropping.attachmentId
               ? {
-                  id: crypto.randomUUID(),
+                  id: newId,
                   name: optimized.name,
                   type: optimized.type,
                   file: optimized,
@@ -155,7 +174,11 @@ export function AttachmentPicker({
         <FileButton
           multiple
           accept={imagesOnly ? 'image/*' : 'image/*,.pdf,.doc,.docx,.xls,.xlsx'}
-          onChange={(selected) => void pick(selected)}
+          resetRef={resetFiles}
+          onChange={(selected) => {
+            resetFiles.current?.();
+            void pick(selected);
+          }}
         >
           {(props) => (
             <Button
@@ -176,7 +199,11 @@ export function AttachmentPicker({
           <FileButton
             accept="image/*"
             capture="environment"
-            onChange={(selected) => selected && void pick([selected])}
+            resetRef={resetCamera}
+            onChange={(selected) => {
+              resetCamera.current?.();
+              if (selected) void pick([selected]);
+            }}
           >
             {(props) => (
               <Button
@@ -193,6 +220,48 @@ export function AttachmentPicker({
           </FileButton>
         )}
       </Group>
+      {imagesOnly && enableCamera && (
+        <Button
+          variant="light"
+          type="button"
+          disabled={busy}
+          leftSection={<Scan size={18} />}
+          onClick={() => setAssisting(true)}
+        >
+          拍照助手
+        </Button>
+      )}
+      {assisting && (
+        <Suspense fallback={<span role="status">正在打开拍照助手…</span>}>
+          <PhotoSession
+            initial={photoGuide}
+            onClose={() => setAssisting(false)}
+            onUse={(file) => {
+              setAssisting(false);
+              void pick([file]);
+            }}
+          />
+        </Suspense>
+      )}
+      {allowOriginal && (
+        <Checkbox
+          size="sm"
+          label="新添加的照片保留原图"
+          checked={original}
+          disabled={busy}
+          onChange={(e) => setOriginal(e.currentTarget.checked)}
+        />
+      )}
+      {(!imagesOnly || allowOriginal || !!uploadSize) && (
+        <Text size="xs" c="dimmed">
+          {!imagesOnly
+            ? '资料保留原文件，裁剪后保存裁剪版。'
+            : original
+              ? '原图模式仅影响接下来添加的照片。'
+              : '新照片会按需压缩以节省空间。'}
+          {!!uploadSize && ' 本次新增约 ' + formatBytes(uploadSize)}
+        </Text>
+      )}
       {showHint && (
         <Text c="dimmed" size="xs">
           支持多选，添加后可按需裁剪。照片只保存在本机。
@@ -212,7 +281,7 @@ export function AttachmentPicker({
                     )
                   ) : (
                     <Center>
-                      <FileText color="var(--mantine-color-blue-7)" />
+                      <FileText color="var(--app-accent)" />
                     </Center>
                   )}
                 </AspectRatio>
@@ -231,6 +300,22 @@ export function AttachmentPicker({
                     onClick={() => void edit(attachment)}
                   >
                     裁剪
+                  </Button>
+                )}
+                {onCoverChange && (
+                  <Button
+                    type="button"
+                    size="compact-xs"
+                    mih={40}
+                    disabled={busy}
+                    aria-pressed={coverId === attachment.id}
+                    aria-label={'固定封面 ' + (index + 1)}
+                    variant={coverId === attachment.id ? 'filled' : 'subtle'}
+                    onClick={() =>
+                      onCoverChange(coverId === attachment.id ? undefined : attachment.id)
+                    }
+                  >
+                    {coverId === attachment.id ? '已固定' : '设为封面'}
                   </Button>
                 )}
                 {onMove && (

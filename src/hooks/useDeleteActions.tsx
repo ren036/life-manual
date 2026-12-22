@@ -1,102 +1,89 @@
-import { Button, Group, Text } from '@mantine/core';
+import { useEffect, useRef } from 'react';
+import type { TrashEntry } from '../types';
+import { showUndo } from '../undo';
 import { notifications } from '@mantine/notifications';
 import {
-  deleteRecord,
-  deleteNote,
-  deleteTask,
+  moveToTrash,
   getAttachmentFiles,
-  insertTask,
-  restoreRecord,
-  updateRecord,
+  restoreTrashEntry,
+  modifyRecipe,
 } from '../storage/database';
-import { errorToast, toast } from '../toast';
-import type { AppTab, CookingRecord, DocumentItem, NoteEntry, Recipe, TaskItem } from '../types';
+import { checkCurrent, EditConflict } from '../storage/revisions';
+import { errorToast } from '../toast';
+import type { AppTab, CookingRecord, DocumentItem, NoteEntry, Recipe } from '../types';
 import type { AppStore } from './useAppData';
 
-function showUndo(message: string, success: string, undo: () => Promise<void>) {
-  let id = '';
-  id = notifications.show({
-    message: (
-      <Group justify="space-between" wrap="nowrap">
-        <Text size="sm">{message}</Text>
-        <Button
-          variant="subtle"
-          size="compact-sm"
-          onClick={() => {
-            void undo()
-              .then(() => {
-                notifications.hide(id);
-                toast(success);
-              })
-              .catch(() => errorToast('撤销失败，请重试'));
-          }}
-        >
-          撤销
-        </Button>
-      </Group>
-    ),
-    color: 'gray',
-    radius: 'lg',
-    withBorder: true,
-    autoClose: 5000,
-  });
+function undoId(entry: TrashEntry) {
+  return 'trash-' + entry.kind + '-' + entry.item.id + '-' + entry.item.deletedAt;
 }
-
-export function useDeleteActions({ refresh }: AppStore, setTab: (tab: AppTab) => void) {
-  async function removeNote(item: NoteEntry) {
-    try {
-      await deleteNote(item);
-      await refresh();
-      toast(`已删除随记“${item.title}”`);
-    } catch {
-      errorToast('删除失败，请重试');
-    }
-  }
-
+export function useDeleteActions(
+  { refresh, saved, trashItems }: AppStore,
+  setTab: (tab: AppTab) => void,
+) {
+  const previous = useRef<string[]>([]);
+  useEffect(() => {
+    const current = trashItems.map(undoId);
+    const keys = new Set(current);
+    for (const id of previous.current) if (!keys.has(id)) notifications.hide(id);
+    previous.current = current;
+  }, [trashItems]);
   async function removeCookingRecord(recipe: Recipe, record: CookingRecord) {
     try {
+      notifications.hide('quick-cooking-' + record.id);
       const files = await getAttachmentFiles(record.attachments);
-      const updated: Recipe = {
-        ...recipe,
-        cookingRecords: (recipe.cookingRecords || []).filter((item) => item.id !== record.id),
-      };
-      await updateRecord(updated, recipe, []);
-      await refresh();
+      saved(
+        await modifyRecipe(recipe.id, (current) => {
+          checkCurrent(
+            current.cookingRecords?.find((entry) => entry.id === record.id),
+            record,
+          );
+          return {
+            ...current,
+            cookingRecords: (current.cookingRecords ?? []).filter(
+              (entry) => entry.id !== record.id,
+            ),
+          };
+        }),
+      );
       showUndo('已删除本次下厨记录', '下厨记录已恢复', async () => {
-        await updateRecord(recipe, updated, files);
-        await refresh();
+        saved(
+          await modifyRecipe(
+            recipe.id,
+            (current) => {
+              const entries = current.cookingRecords ?? [];
+              return entries.some((entry) => entry.id === record.id)
+                ? current
+                : { ...current, cookingRecords: [...entries, record] };
+            },
+            files,
+          ),
+        );
       });
     } catch {
       errorToast('删除下厨记录失败，请重试');
     }
   }
 
-  async function removeTask(item: TaskItem) {
+  async function removeRecord(item: Recipe | DocumentItem | NoteEntry) {
     try {
-      await deleteTask(item);
+      const entry = await moveToTrash(item);
       await refresh();
-      showUndo(`已删除待办“${item.title}”`, '待办已恢复', async () => {
-        await insertTask(item);
+      setTab(entry.kind === 'note' ? 'notes' : entry.kind === 'recipe' ? 'recipes' : 'documents');
+      showUndo(
+        `「${item.title}」已移至回收站`,
+        '已恢复记录和附件',
+        async () => {
+          await restoreTrashEntry(entry);
+          await refresh();
+        },
+        undoId(entry),
+      );
+    } catch (error) {
+      if (error instanceof EditConflict) {
+        errorToast('记录已更新，请核对后再删除');
         await refresh();
-      });
-    } catch {
-      errorToast('删除失败，请重试');
+      } else errorToast('删除失败，请重试');
     }
   }
-
-  async function removeRecord(item: Recipe | DocumentItem) {
-    try {
-      await deleteRecord(item);
-      await refresh();
-      setTab('ingredients' in item ? 'recipes' : 'documents');
-      showUndo(`已删除“${item.title}”及关联附件`, '记录和附件已恢复', async () => {
-        await restoreRecord(item);
-        await refresh();
-      });
-    } catch {
-      errorToast('删除失败，请重试');
-    }
-  }
-
-  return { removeNote, removeCookingRecord, removeTask, removeRecord };
+  return { removeRecord, removeCookingRecord };
 }

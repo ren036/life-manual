@@ -1,0 +1,1161 @@
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
+import { after, test } from 'node:test';
+import { readFileSync, existsSync } from 'node:fs';
+import { createServer } from 'vite';
+
+const vite = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => vite.close());
+const { parseTags, planOrganization } = await vite.ssrLoadModule('/src/categories.ts');
+const { frameCrop, referenceGuides, presets, scenes } =
+  await vite.ssrLoadModule('/src/photoGuides.ts');
+const { inspiration, photographs, topicsFor, explorePhotos, searchPhotos } =
+  await vite.ssrLoadModule('/src/photoGallery.ts');
+const { recordText, searchTerms, searchHits } = await vite.ssrLoadModule('/src/library.ts');
+const { layoutColumn, visibleCards } = await vite.ssrLoadModule('/src/photoWindow.ts');
+const { isBackupOverdue } = await vite.ssrLoadModule('/src/dataSafety.ts');
+const { toggleFilter } = await vite.ssrLoadModule('/src/filters.ts');
+const { parseBackup, draftIsCurrent, referencedFileIds } = await vite.ssrLoadModule(
+  '/src/storage/database.ts',
+);
+
+const {
+  createGroceryList,
+  shoppingListText,
+  appendRecipes,
+  clearPurchased,
+  keepRows,
+  changedIngredients,
+  refreshIngredients,
+  inGroceryList,
+} = await vite.ssrLoadModule('/src/shoppingList.ts');
+const { dailyIdeas, ideaBatch } = await vite.ssrLoadModule('/src/recipeIdeas.ts');
+const { compareCookingDates, pickRecipe, screenshotTitle } =
+  await vite.ssrLoadModule('/src/recipes.ts');
+const { expiryGroup, dueSoon, renewalDate } = await vite.ssrLoadModule('/src/dueDates.ts');
+const { parseRecipeText, appendRecognizedText, newLines, joinChineseWords } =
+  await vite.ssrLoadModule('/src/recognizedText.ts');
+const { recipeCover, galleryPhotos, isPdf } = await vite.ssrLoadModule('/src/attachments.ts');
+const { sharingText, sharingFiles } = await vite.ssrLoadModule('/src/sharing.ts');
+const { checkCurrent, EditConflict, mergeRecipeEdit, restoreDraft } = await vite.ssrLoadModule(
+  '/src/storage/revisions.ts',
+);
+const { previewMerge, planImport, prepareTrash, conflictChanges } = await vite.ssrLoadModule(
+  '/src/storage/backupPlan.ts',
+);
+const { unfinishedCooking } = await vite.ssrLoadModule('/src/recipes.ts');
+const { journalMatch, journalMonths, journalLabel } = await vite.ssrLoadModule('/src/journal.ts');
+const { summarizeUsage } = await vite.ssrLoadModule('/src/storage/usage.ts');
+const { backupBlob, decodeFiles } = await vite.ssrLoadModule('/src/storage/backupFiles.ts');
+
+test('菜谱可按食材、步骤、下厨心得和附件名称组合查找', () => {
+  const text = recordText({
+    kind: 'recipe',
+    item: {
+      title: '番茄炒蛋',
+      ingredients: ['鸡蛋'],
+      steps: [{ text: '大火收汁', attachments: [{ name: '步骤.jpg' }] }],
+      cookingRecords: [{ notes: '下次少放盐', attachments: [{ name: '成品.JPG' }] }],
+    },
+  }).toLowerCase();
+  const terms = searchTerms(' 鸡蛋  收汁　少放盐 步骤.JPG 成品.jpg ');
+  assert.deepEqual(terms, ['鸡蛋', '收汁', '少放盐', '步骤.jpg', '成品.jpg']);
+  assert.ok(terms.every((term) => text.includes(term)));
+  assert.deepEqual(searchTerms('   '), []);
+});
+
+test('资料搜索保留识别文字及新旧附件名，随记搜索包含录音名', () => {
+  const doc = (item) => recordText({ kind: 'document', item });
+  assert.match(doc({ attachmentName: '旧文件.pdf' }), /旧文件\.pdf/);
+  const text = doc({ attachments: [{ name: '说明书.pdf' }], ocrText: '净水器' });
+  assert.ok(text.includes('说明书.pdf') && text.includes('净水器'));
+  assert.match(recordText({ kind: 'note', item: { audio: { name: '公园.m4a' } } }), /公园\.m4a/);
+});
+
+test('满 30 天开始提醒备份', () => {
+  const start = Date.UTC(2026, 0, 1);
+  const due = start + 30 * 86400000;
+  assert.equal(isBackupOverdue(start, due - 1), false);
+  assert.equal(isBackupOverdue(start, due), true);
+});
+
+const oldBackup = {
+  version: 1,
+  exportedAt: '2026-01-01T00:00:00Z',
+  recipes: [],
+  documents: [],
+  tasks: [],
+  attachments: [],
+};
+
+test('旧备份保留历史待办、重复规则及关联记录', () => {
+  const task = {
+    id: 'task1',
+    title: '换滤芯',
+    category: '家庭',
+    notes: '',
+    priority: '普通',
+    repeat: '自定义',
+    repeatUnit: '月',
+    repeatInterval: 3,
+    relatedRecord: { kind: 'document', id: 'doc1' },
+    completed: false,
+    createdAt: 1,
+  };
+  const restored = parseBackup({ ...oldBackup, tasks: [task] });
+  assert.deepEqual(restored.tasks, [task]);
+  assert.deepEqual(restored.notes, []);
+});
+
+test('备份支持大附件并拒绝错误编码及缺失的附件', () => {
+  const file = { id: 'audio', name: '录音.m4a', type: 'audio/mp4' };
+  const backup = {
+    ...oldBackup,
+    version: 4,
+    notes: [{ id: 'note', title: '随记', content: '', mood: '开心', createdAt: 1, audio: file }],
+  };
+  const read = (data) => parseBackup({ ...backup, attachments: [{ ...file, data }] });
+  assert.equal(read('A'.repeat(8_000_000)).attachments.length, 1);
+  for (const valid of ['YQ==', 'YWI=', 'YWJj']) assert.doesNotThrow(() => read(valid));
+  for (const invalid of ['AA', 'A===', '=AAA', 'A?AA']) assert.throws(() => read(invalid), /编码/);
+  assert.throws(() => parseBackup(backup), /缺少/);
+});
+
+test('采购清单合并中英文单位，保留缺少食材提示、手动项与勾选状态', () => {
+  const list = createGroceryList([
+    { title: '番茄炒蛋', ingredients: ['番茄 300g', '鸡蛋 2个', '水 0.5L', '盐 0.1g'] },
+    { title: '番茄汤', ingredients: ['番茄 0.2 kg', '鸡蛋 1 个', '水 100毫升', '盐 0.2克'] },
+    { title: '截图菜谱', ingredients: [] },
+  ]);
+  const amounts = Object.fromEntries(list.items.map((row) => [row.name, row.amount]));
+  assert.deepEqual(amounts, { 番茄: '500 克', 鸡蛋: '3 个', 水: '600 毫升', 盐: '0.3 克' });
+  assert.deepEqual(list.missing, ['截图菜谱']);
+  list.items.push({ name: '胡椒', checked: true, amount: '', sources: [] });
+  assert.match(shoppingListText(list), /☑ 胡椒/);
+  assert.match(shoppingListText(list), /未填写食材：截图菜谱/);
+});
+
+test('厨房灵感只在不足四道时补示例，避开同名菜和回收站', () => {
+  const date = '2026-03-08';
+  const samples = dailyIdeas([], date);
+  assert.equal(samples.length, 4);
+  assert.ok(samples.every((item) => item.sample));
+  const recipes = samples.map(({ sample }, index) => ({
+    id: 'r' + index,
+    title: ' ' + sample.title + ' ',
+  }));
+  for (let n = 1; n <= 4; n++) {
+    const items = dailyIdeas(
+      [...recipes.slice(0, n), { id: 'trash', title: '已删除', deletedAt: 123 }],
+      date,
+    );
+    assert.equal(items.length, 4);
+    assert.equal(items.filter((item) => item.recipe).length, n);
+    assert.equal(new Set(items.map((item) => (item.recipe ?? item.sample).title.trim())).size, 4);
+    assert.ok(items.every((item) => item.recipe?.id !== 'trash'));
+  }
+});
+
+test('厨房灵感按最后实际下厨日期判断七天，优先收藏未做的菜，打卡后降低优先级', () => {
+  const date = '2026-03-08';
+  const recipes = [
+    {
+      id: 'recent',
+      title: '昨天做过',
+      cookingRecords: [{ date: '2026-03-01' }, { date: '2026-03-07' }, { date: '2026-02-22' }],
+    },
+    { id: 'week', title: '上周做过', cookingRecords: [{ date: '2026-03-01' }] },
+    { id: 'favorite', title: '收藏', favorite: true },
+    ...['a', 'b', 'c', 'd'].map((id) => ({ id, title: id })),
+  ];
+  const first = ideaBatch(dailyIdeas(recipes, date), 0);
+  assert.equal(first[0].recipe.id, 'favorite');
+  assert.equal(first[0].reason, '还没尝试');
+  assert.equal(first[1].recipe.id, 'week');
+  assert.equal(first[1].reason, '好久没吃');
+  assert.ok(!first.some((item) => item.recipe.id === 'recent'));
+  recipes[2].cookingRecords = [{ date }];
+  const after = dailyIdeas(recipes, date);
+  assert.equal(after.find((item) => item.recipe.id === 'favorite').reason, '今日推荐');
+  assert.ok(!ideaBatch(after, 0).some((item) => item.recipe.id === 'favorite'));
+});
+
+test('厨房灵感当天顺序稳定，跨月按本地日期换一批，不改动菜谱顺序', () => {
+  const library = Array.from({ length: 12 }, (_, i) => ({ id: String(i), title: '菜谱' + i }));
+  const copy = structuredClone(library);
+  const first = dailyIdeas(library, '2026-03-31');
+  assert.deepEqual(library, copy);
+  assert.deepEqual(first, dailyIdeas([...library].reverse(), '2026-03-31'));
+  const next = dailyIdeas(library, '2026-04-01');
+  const ids = ideaBatch(first, 0).map((item) => item.recipe.id);
+  assert.ok(ideaBatch(next, 0).every((item) => !ids.includes(item.recipe.id)));
+});
+
+test('换一批先遍历整库，数量不足两批时只重复补足四道所需的菜', () => {
+  for (let n = 5; n <= 17; n++) {
+    const library = Array.from({ length: n }, (_, i) => ({ id: String(i), title: '菜谱' + i }));
+    const ideas = dailyIdeas(library, '2026-03-08');
+    const seen = new Set();
+    for (let offset = 0; offset < n; offset += 4) {
+      const ids = ideaBatch(ideas, offset).map((item) => item.recipe.id);
+      assert.equal(new Set(ids).size, 4);
+      for (const id of ids) seen.add(id);
+      assert.equal(seen.size, Math.min(offset + 4, n));
+    }
+  }
+});
+
+test('今天吃什么遵守收藏、优先没做过、排除近七天和换一道', () => {
+  const recipes = [
+    { id: 'a', favorite: true, cookingRecords: [{ date: '2026-03-01' }] },
+    { id: 'b', favorite: true, cookingRecords: [{ date: '2026-03-02' }] },
+    { id: 'c', favorite: false },
+  ];
+  const today = '2026-03-08';
+  const opts = { favorites: true, skipRecent: true, preferNew: true };
+  assert.equal(pickRecipe(recipes, opts, undefined, today).id, 'a');
+  assert.equal(pickRecipe(recipes, { ...opts, favorites: false }, undefined, today).id, 'c');
+  assert.equal(pickRecipe(recipes, { ...opts, skipRecent: false }, 'a', today).id, 'b');
+  assert.equal(pickRecipe(recipes.slice(1), opts, undefined, today), undefined);
+});
+
+test('补录按下厨日期排序，纯打卡不替换图片，固定封面优先', () => {
+  const photo = (id) => ({ id, type: 'image/png', name: id + '.png' });
+  const cookingRecords = [
+    { date: '2026-01-01', createdAt: 5, attachments: [photo('older')] },
+    { date: '2026-01-03', createdAt: 4, attachments: [] },
+    { date: '2026-01-02', createdAt: 3, attachments: [photo('newer')] },
+  ];
+  const item = { id: 'r', ingredients: [], attachments: [photo('saved')], cookingRecords };
+  assert.deepEqual(
+    [...cookingRecords].sort(compareCookingDates).map((entry) => entry.createdAt),
+    [4, 3, 5],
+  );
+  assert.equal(recipeCover(item).id, 'newer');
+  assert.equal(recipeCover({ ...item, coverId: 'saved' }).id, 'saved');
+  assert.equal(screenshotTitle('清炒菜心.png'), '清炒菜心');
+  assert.match(screenshotTitle('IMG_1234.PNG'), /^截图菜谱/);
+});
+
+test('分享包括食材、做法、备注和选用的步骤图片，不带私人下厨记录或资料识别文字', () => {
+  const recipe = {
+    title: '鱼汤',
+    ingredients: ['鱼'],
+    notes: '加姜',
+    attachments: [{ id: 'a' }],
+    steps: [{ text: '大火煮开', attachments: [{ id: 'b' }] }],
+    cookingRecords: [{ notes: '私密', attachments: [{ id: 'c' }] }],
+  };
+  const body = sharingText(recipe);
+  assert.match(body, /食材.*鱼.*做法.*大火煮开.*加姜/s);
+  assert.doesNotMatch(body, /私密/);
+  assert.deepEqual(
+    sharingFiles(recipe).map((file) => file.id),
+    ['a', 'b'],
+  );
+  assert.doesNotMatch(
+    sharingText({ title: '保单', description: '资料', ocrText: '证件号码' }),
+    /证件号码/,
+  );
+});
+
+test('识别菜谱兼容标题、中文断词、编号和小数用量', () => {
+  const parsed = parseRecipeText(
+    '菜名：番 茄 炒蛋\n【食 材】鸡蛋 2 个、番茄 300 克\n调料：盐 0.5 克\n做 法\n1. 打 散 鸡蛋\n步骤 2：倒入番茄\n第三步 大火收汁',
+  );
+  assert.deepEqual(parsed, {
+    title: '番茄炒蛋',
+    ingredients: '鸡蛋 2 个\n番茄 300 克\n盐 0.5 克',
+    steps: '打散鸡蛋\n倒入番茄\n大火收汁',
+  });
+  assert.deepEqual(newLines(['鸡蛋 2 个'], ['鸡蛋２个', '番茄', '番 茄', '']), ['番茄']);
+  assert.deepEqual(parseRecipeText('用料\n牛奶 0.5 L\n做法：煮开'), {
+    title: '',
+    ingredients: '牛奶 0.5 L',
+    steps: '煮开',
+  });
+});
+
+test('资料识别按页去重，保留部分相似的页，旧识别文字可连续搜索', () => {
+  const stored = '合同编号 1234\n\n第 二 页';
+  assert.equal(
+    appendRecognizedText(stored, ['第二页', '合同编号 123', '合同编号１２３', ' ']),
+    stored + '\n\n合同编号 123',
+  );
+  assert.equal(joinChineseWords('电 子 发 票\n购买 日 期 A B'), '电子发票\n购买日期 A B');
+  assert.match(recordText({ kind: 'document', item: { ocrText: '电子 发 票' } }), /电子发票/);
+});
+
+test('到期提醒包含今天和第 30 天，另列已过期，忽略无效日期', () => {
+  const group = (date) => expiryGroup(date, '2026-02-01');
+  assert.equal(group('2026-01-31'), 'expired');
+  assert.equal(group('2026-02-01'), 'expiring');
+  assert.equal(group('2026-03-03'), 'expiring');
+  for (const date of [undefined, '', '2026-03-04', '2026-02-30', '无'])
+    assert.equal(group(date), undefined);
+});
+
+test('图文随记保留原有录音，按照片名搜索，备份缺图或类型错误会提示', () => {
+  const audio = { id: 'audio', name: '讲解.m4a', type: 'audio/mp4' };
+  const photo = { id: 'photo', name: '远山.png', type: 'image/png' };
+  const note = {
+    id: 'n',
+    title: '散步',
+    content: '',
+    mood: '平静',
+    createdAt: 1,
+    audio,
+    photos: [photo],
+  };
+  const backup = {
+    ...oldBackup,
+    version: 4,
+    notes: [note],
+    attachments: [audio, photo].map((file) => ({ ...file, data: 'YQ==' })),
+  };
+  assert.deepEqual(parseBackup(backup).notes, [note]);
+  assert.match(recordText({ kind: 'note', item: note }), /讲解.m4a.*远山.png/);
+  assert.throws(
+    () => parseBackup({ ...backup, attachments: backup.attachments.slice(0, 1) }),
+    /缺少/,
+  );
+  assert.throws(() => parseBackup({ ...backup, notes: [{ ...note, photos: [audio] }] }), /随记/);
+});
+
+const originalRecipe = {
+  id: 'r',
+  title: '汤',
+  ingredients: ['姜'],
+  notes: '',
+  date: '今天',
+  category: '汤羹',
+  createdAt: 1,
+  favorite: false,
+};
+const quick = { id: 'c', date: '2026-01-02', createdAt: 2, attachments: [], notes: '' };
+const newRecipe = { ...originalRecipe, favorite: true, cookingRecords: [quick] };
+const rev = (initialItem) => JSON.stringify({ initialItem });
+
+test('收藏和打卡不影响新旧草稿，正文变化需要用户核对', () => {
+  const base = { title: '汤', ingredients: '姜', favorite: false };
+  const value = { ...base, ingredients: '山药' };
+  const current = { ...base, favorite: true };
+  for (const draft of [
+    { value, revision: rev(originalRecipe) },
+    { value, base, revision: rev(originalRecipe) },
+  ]) {
+    assert.deepEqual(restoreDraft(draft, rev(newRecipe), current), {
+      conflict: false,
+      value: { ...value, favorite: true },
+    });
+  }
+  const result = restoreDraft(
+    { value, base, revision: rev(originalRecipe) },
+    rev({ ...newRecipe, title: '新标题' }),
+    { ...current, title: '新标题' },
+  );
+  assert.equal(result.conflict, true);
+  assert.deepEqual(result.value, { ...value, title: '新标题', favorite: true });
+});
+
+test('多窗口保存拒绝旧正文，保留并发收藏和下厨记录', () => {
+  const edited = { ...originalRecipe, notes: '小火' };
+  assert.deepEqual(mergeRecipeEdit(newRecipe, originalRecipe, edited), {
+    ...newRecipe,
+    notes: '小火',
+  });
+  assert.throws(
+    () => mergeRecipeEdit({ ...newRecipe, title: '已改名' }, originalRecipe, edited),
+    EditConflict,
+  );
+  assert.throws(() => checkCurrent(undefined, originalRecipe), EditConflict);
+  assert.throws(() => checkCurrent({ ...quick, notes: '新心得' }, quick), EditConflict);
+  assert.doesNotThrow(() => checkCurrent({ a: 1, b: 2 }, { b: 2, a: 1, c: undefined }));
+});
+
+test('下厨心得只补充当天最新的一次空白打卡', () => {
+  const today = quick.date;
+  const later = { ...quick, id: 'c2', createdAt: 3 };
+  assert.equal(unfinishedCooking([quick, later], today), later);
+  assert.equal(unfinishedCooking([quick], '2026-01-03'), undefined);
+  assert.equal(unfinishedCooking([quick, { ...later, notes: '已完成' }], today), undefined);
+  assert.equal(unfinishedCooking([{ ...quick, attachments: [{ id: 'a' }] }], today), undefined);
+});
+
+const photo = { id: 'p', name: '照片.jpg', type: 'image/jpeg' };
+const file = { ...photo, data: 'YQ==' };
+const note = {
+  id: 'n',
+  title: '周末',
+  content: '本机',
+  mood: '开心',
+  photos: [photo],
+  createdAt: 1,
+};
+const mergeOptions = (...entries) => ({ mode: 'merge', choices: new Map(entries) });
+const localData = parseBackup({
+  ...oldBackup,
+  notes: [note],
+  attachments: [file],
+  recipes: [originalRecipe],
+});
+
+test('合并按记录类型统计，默认保留本机，逐条可选备份或副本', () => {
+  const incoming = parseBackup({
+    ...localData,
+    notes: [
+      { ...note, content: '备份' },
+      { ...note, id: 'r', photos: [] },
+    ],
+  });
+  const plan = previewMerge(localData, incoming);
+  assert.deepEqual([plan.added, plan.identical.size, plan.conflicts.size], [1, 1, 1]);
+  const kept = planImport(localData, incoming, mergeOptions());
+  assert.deepEqual(
+    kept.notes.map((item) => item.id),
+    ['r'],
+  );
+  assert.equal(kept.attachments.length, 0);
+  const replaced = planImport(localData, incoming, mergeOptions(['notes:n', 'backup']));
+  assert.equal(replaced.notes[0].content, '备份');
+  const copied = planImport(localData, incoming, mergeOptions(['notes:n', 'both']));
+  assert.notEqual(copied.notes[0].id, note.id);
+  assert.notEqual(copied.notes[0].photos[0].id, photo.id);
+  assert.equal(copied.attachments[0].id, copied.notes[0].photos[0].id);
+  assert.doesNotThrow(() => parseBackup(copied));
+  assert.equal(incoming.notes[0].photos[0].id, photo.id);
+});
+
+test('相同附件 ID 内容不同视为冲突，合并新记录不会替换本机照片', () => {
+  const incoming = parseBackup({
+    ...localData,
+    attachments: [{ ...file, data: 'Yg==' }],
+    notes: [note, { ...note, id: 'new' }],
+  });
+  assert.equal(previewMerge(localData, incoming).conflicts.size, 1);
+  const result = planImport(localData, incoming, mergeOptions());
+  assert.notEqual(result.notes[0].photos[0].id, photo.id);
+  assert.equal(result.attachments[0].data, 'Yg==');
+  assert.doesNotThrow(() => parseBackup(result));
+});
+
+test('备份过滤无引用附件，保留旧版文件、回收站、步骤、下厨照片和随记录音', () => {
+  const f = (id) => ({ ...file, id });
+  const recipe = {
+    ...originalRecipe,
+    hasFile: true,
+    steps: [{ id: 's', text: '切菜', attachments: [f('step')] }],
+    cookingRecords: [{ ...quick, attachments: [f('cook')] }],
+  };
+  const incoming = parseBackup({
+    ...oldBackup,
+    recipes: [recipe],
+    notes: [{ ...note, deletedAt: 2, audio: f('audio') }],
+    attachments: ['r', 'step', 'cook', 'p', 'audio', 'unused'].map(f),
+  });
+  assert.deepEqual(
+    incoming.attachments.map((item) => item.id),
+    ['r', 'step', 'cook', 'p', 'audio'],
+  );
+  const copy = planImport(
+    localData,
+    incoming,
+    mergeOptions(['recipes:r', 'both'], ['notes:n', 'both']),
+  );
+  assert.equal(copy.attachments.length, 5);
+  for (const attachment of copy.attachments)
+    assert.ok(!incoming.attachments.some((item) => item.id === attachment.id));
+  assert.doesNotThrow(() => parseBackup(copy));
+});
+
+test('追加采购项合并用量，保留手动项，跳过重复菜谱', () => {
+  const a = { id: '1', title: '番茄鸡蛋', ingredients: ['番茄 300g', '鸡蛋 2 个'] };
+  const b = { id: '2', title: '番茄汤', ingredients: ['番茄 0.2kg', '鸡蛋 1 个'] };
+  const base = createGroceryList([a]);
+  base.items.find((item) => item.name === '鸡蛋').checked = true;
+  base.items.push({ name: '葱', amount: '', checked: false, sources: [] });
+  const { list, added } = appendRecipes(base, [a, b, b]);
+  assert.equal(added, 1);
+  assert.equal(list.items.find((row) => row.name === '番茄').amount, '500 克');
+  assert.deepEqual(
+    list.items.filter((row) => row.name === '鸡蛋').map((row) => [row.checked, row.amount]),
+    [
+      [true, '2 个'],
+      [false, '1 个'],
+    ],
+  );
+  assert.equal(appendRecipes(list, [b]).list, list);
+  assert.equal(base.items.find((row) => row.name === '番茄').amount, '300 克');
+  const left = clearPurchased(list);
+  assert.deepEqual(
+    left.items.map((row) => row.name),
+    ['番茄', '葱', '鸡蛋'],
+  );
+  assert.deepEqual(left.recipeIds, ['1', '2']);
+});
+test('旧版采购清单可继续追加，未标数量和缺少食材的提示仍保留', () => {
+  const legacy = {
+    titles: ['炒菜'],
+    missing: [],
+    items: [{ name: '糖', amount: '50 克', sources: ['炒菜'], checked: false }],
+  };
+  const { list } = appendRecipes(legacy, [
+    { id: 'a', title: '炒菜', ingredients: ['糖 50克'] },
+    { id: 'b', title: '甜点', ingredients: ['糖 10g', '糖'] },
+    { id: 'c', title: '照片', ingredients: [] },
+  ]);
+  assert.equal(list.items[0].amount, '60 克，另有 1 道菜未标用量');
+  assert.deepEqual(list.missing, ['照片']);
+  assert.deepEqual(list.recipeIds, [null, 'b', 'c']);
+});
+test('组合搜索同时展示不同位置的命中，优先定位更有区分度的内容', () => {
+  const record = {
+    kind: 'recipe',
+    item: {
+      ...originalRecipe,
+      ingredients: ['鸡蛋'],
+      steps: [{ id: 's', text: '打散鸡蛋', attachments: [] }],
+      cookingRecords: [{ ...quick, notes: '少放蚝油' }],
+    },
+  };
+  assert.deepEqual(
+    searchHits(record, ['鸡蛋', '蚝油']).map((hit) => hit.target),
+    ['cook:c', 'step:s'],
+  );
+  assert.deepEqual(searchHits(record, []), []);
+});
+test('长识别文字和语音文件名可以精确定位', () => {
+  const [hit] = searchHits(
+    { kind: 'document', item: { ocrText: '保修说明'.repeat(800) + '电 子 发 票编号' } },
+    ['电子发票'],
+  );
+  assert.equal(hit.target, 'ocr');
+  assert.match(hit.text, /电子发票/);
+  assert.ok(hit.text.length < 50);
+  const voice = { ...note, audio: { id: 'v', name: '生活(一).m4a' } };
+  assert.equal(searchHits({ kind: 'note', item: voice }, ['(一).m4a'])[0].target, 'file:v');
+});
+test('临期提醒包含今天和第七天，续期保留有效期并兼容闰日和月末', () => {
+  const now = '2024-01-31';
+  assert.equal(dueSoon('2024-01-30', now), false);
+  assert.equal(dueSoon(now, now), true);
+  assert.equal(dueSoon('2024-02-07', now), true);
+  assert.equal(dueSoon('2024-02-08', now), false);
+  assert.equal(renewalDate('2024-01-01', 1, now), '2024-02-29');
+  assert.equal(renewalDate('2024-02-29', 12, now), '2025-02-28');
+  assert.equal(renewalDate('2024-08-31', 6, now), '2025-02-28');
+  assert.equal(renewalDate(undefined, 1, '2026-12-31'), '2027-01-31');
+});
+test('录音备份兼容旧数据并保留新增的录音时长', () => {
+  const withRecording = (seconds) => ({
+    ...oldBackup,
+    notes: [
+      { ...note, photos: [], audio: { id: 'v', type: 'audio/webm', name: '语音.webm', seconds } },
+    ],
+    attachments: [{ id: 'v', type: 'audio/webm', name: '语音.webm', data: 'YQ==' }],
+  });
+  assert.doesNotThrow(() => parseBackup(withRecording(undefined)));
+  assert.equal(parseBackup(withRecording(76)).notes[0].audio.seconds, 76);
+  assert.throws(() => parseBackup(withRecording('76')));
+});
+
+test('照片画廊以固定封面开头，收集步骤与下厨照片，去除重复和 PDF', () => {
+  const photo = (id) => ({ id, type: 'image/png', name: id + '.png' });
+  const pdf = { id: 'doc', name: '票据.PDF', type: 'application/octet-stream' };
+  const gallery = galleryPhotos({
+    ingredients: [],
+    attachments: [photo('first'), pdf, photo('cover')],
+    coverId: 'cover',
+    steps: [{ attachments: [photo('step'), photo('first')] }],
+    cookingRecords: [{ attachments: [photo('end')] }],
+  });
+  assert.deepEqual(
+    gallery.map((f) => f.id),
+    ['cover', 'first', 'step', 'end'],
+  );
+  assert.equal(isPdf(pdf), true);
+  assert.equal(isPdf({ ...pdf, name: '扫描件', type: 'application/pdf; charset=binary' }), true);
+  assert.equal(isPdf(photo('x.pdf')), false);
+});
+
+test('随记按本地年月倒排，同一天只回顾往年记录', () => {
+  const past = { createdAt: new Date(2025, 0, 1, 0, 10).getTime(), photos: [{ id: 'p' }] };
+  const today = { createdAt: new Date(2026, 0, 1, 23, 50).getTime() };
+  const next = { createdAt: new Date(2027, 0, 1).getTime() };
+  assert.ok(journalMatch(past, 'anniversary', '2026-01-01'));
+  assert.ok(!journalMatch(today, 'anniversary', '2026-01-01'));
+  assert.ok(!journalMatch(next, 'anniversary', '2026-01-01'));
+  assert.ok(journalMatch(past, 'month:2025-01', '2026-01-01'));
+  assert.ok(journalMatch(past, 'photos', '2026-01-01'));
+  assert.ok(!journalMatch(today, 'photos', '2026-01-01'));
+  assert.deepEqual(journalMonths([past, today, { ...today }]), [
+    ['2026-01', 2],
+    ['2025-01', 1],
+  ]);
+  assert.equal(journalLabel('month:2025-01'), '2025 年 1 月');
+});
+
+test('空间统计按附件去重，优先计入在用记录，单列回收站、缺失及未关联附件', () => {
+  const shared = { id: 'shared', name: '饭.jpg' };
+  const data = {
+    recipes: [
+      {
+        title: '菜谱',
+        ingredients: [],
+        deletedAt: 1,
+        attachments: [shared],
+        steps: [{ attachments: [{ id: 'trash' }] }],
+      },
+    ],
+    documents: [{ title: '资料', attachments: [{ id: 'missing' }] }],
+    notes: [
+      {
+        title: '晚餐',
+        content: '',
+        photos: [shared, shared],
+        audio: { id: 'audio', name: '感想.webm' },
+      },
+    ],
+    tasks: [],
+  };
+  const report = summarizeUsage(
+    data,
+    new Map([
+      ['shared', 12],
+      ['trash', 2],
+      ['audio', 7],
+      ['orphan', 24],
+    ]),
+  );
+  assert.equal(report.bytes, 45);
+  assert.equal(report.missing, 1);
+  assert.equal(report.count, 4);
+  assert.deepEqual(
+    report.categories.map((r) => r.bytes),
+    [0, 0, 19, 2, 24],
+  );
+  assert.deepEqual(
+    report.largest.map((r) => r.id),
+    ['shared', 'audio', 'trash'],
+  );
+  assert.equal(report.largest[0].name, shared.name);
+  assert.equal(report.estimate, new Blob([JSON.stringify(data)]).size + 16 + 4 + 12);
+});
+
+test('跨越多个分块的附件和空文件导出后可完整恢复，保留文件名与进度', async (t) => {
+  const previous = globalThis.FileReader;
+  // Node 运行测试时以 Blob.arrayBuffer 模拟浏览器的 FileReader。
+  globalThis.FileReader = class {
+    async readAsDataURL(blob) {
+      this.result = 'data:;base64,' + Buffer.from(await blob.arrayBuffer()).toString('base64');
+      this.onload();
+    }
+  };
+  t.after(() => {
+    if (previous) globalThis.FileReader = previous;
+    else delete globalThis.FileReader;
+  });
+  const bytes = Buffer.alloc(2 * 768 * 1024 + 7);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+  const files = [
+    { id: 'a', name: '"大文件".bin', type: 'application/octet-stream', blob: new Blob([bytes]) },
+    { id: 'b', name: '空.txt', type: 'text/plain', blob: new Blob() },
+  ];
+  const progress = [];
+  const exported = await backupBlob({ version: 4 }, files, (i, n) => progress.push([i, n]));
+  const parsed = JSON.parse(await exported.text());
+  assert.equal(parsed.version, 4);
+  assert.ok(parsed.attachments[0].data === bytes.toString('base64'));
+  const restored = await decodeFiles(parsed.attachments, (i, n) => progress.push([i, n]));
+  assert.equal(restored[0].value.name, files[0].name);
+  assert.ok(bytes.equals(Buffer.from(await restored[0].value.arrayBuffer())));
+  assert.equal(restored[1].value.size, 0);
+  assert.deepEqual(progress, [
+    [1, 2],
+    [2, 2],
+    [1, 2],
+    [2, 2],
+  ]);
+});
+
+test('清空及覆盖之后，旧窗口和失去所有权的草稿都不能重写', () => {
+  assert.equal(draftIsCurrent({}, undefined, undefined), true);
+  assert.equal(draftIsCurrent({}, undefined, 'new'), false);
+  assert.equal(draftIsCurrent({ epoch: 'a', token: 't' }, undefined, 'a'), false);
+  assert.equal(draftIsCurrent({ epoch: 'a', token: 't' }, { token: 't' }, 'a'), true);
+  assert.equal(draftIsCurrent({ epoch: 'a', token: 't' }, { token: 't' }, 'b'), false);
+});
+test('清理前核对在用、回收站、下厨及草稿中的附件引用', () => {
+  const data = {
+    ...localData,
+    recipes: [{ ...originalRecipe, cookingRecords: [{ ...quick, attachments: [{ id: 'dish' }] }] }],
+    notes: [note, { ...note, id: 'trash', deletedAt: 1 }],
+  };
+  const drafts = [
+    {
+      value: {
+        files: [{ id: 'f' }],
+        photos: [{ id: 'p' }],
+        audio: { id: 'mic' },
+        steps: [{ attachments: [{ id: 's' }] }],
+      },
+    },
+  ];
+  const ids = referencedFileIds(data, drafts);
+  for (const key of ['dish', photo.id, 'f', 'p', 'mic', 's']) assert.ok(ids.has(key));
+  assert.ok(referencedFileIds({ ...data, notes: [note] }, []).has(photo.id));
+  assert.ok(referencedFileIds({ ...data, notes: [data.notes[1]] }, []).has(photo.id));
+  assert.ok(!referencedFileIds({ ...data, notes: [] }, []).has(photo.id));
+});
+test('异常日期在写入前被拒绝，旧数据的无效日期不会使回顾崩溃', () => {
+  const broken = { ...note, createdAt: 1e18 };
+  assert.throws(() => parseBackup({ ...localData, notes: [broken] }), /时间无效/);
+  assert.equal(journalMatch(broken, 'anniversary', '2026-12-22'), false);
+  assert.deepEqual(journalMonths([broken]), []);
+});
+test('过期回收站默认跳过，可选重新保留，按剩余引用过滤附件', () => {
+  const now = Date.UTC(2026, 11, 22);
+  const old = { ...note, deletedAt: now - 31 * 86400000 };
+  const source = { ...localData, notes: [old] };
+  const skipped = prepareTrash(source, now, false);
+  assert.equal(skipped.count, 1);
+  assert.equal(skipped.backup.notes.length, 0);
+  assert.equal(skipped.backup.attachments.length, 0);
+  assert.equal(
+    prepareTrash({ ...source, notes: [old, { ...note, id: 'kept' }] }, now, false).backup
+      .attachments.length,
+    1,
+  );
+  const kept = prepareTrash(source, now, true);
+  assert.equal(kept.backup.notes[0].deletedAt, now);
+  assert.equal(kept.backup.attachments.length, 1);
+  assert.notEqual(source.notes[0].deletedAt, now);
+});
+test('冲突对比列出实际变化的步骤、照片与识别文字', () => {
+  const before = { ...originalRecipe, steps: [{ id: 'a', text: '先煎', attachments: [] }] };
+  const after = { ...before, steps: [{ ...before.steps[0], text: '先炒' }] };
+  assert.deepEqual(conflictChanges(before, after, new Set()), [
+    { label: '第 1 步', before: '先煎', after: '先炒' },
+  ]);
+  assert.equal(conflictChanges(note, { ...note, photos: [] }, new Set())[0].label, '照片');
+  assert.equal(
+    conflictChanges(
+      { description: '', ocrText: '1' },
+      { description: '', ocrText: '2' },
+      new Set(),
+    )[0].label,
+    '识别文字',
+  );
+});
+test('组合筛选可逐一取消，同类互斥，多个标签可叠加', () => {
+  const active = ['category:装修', 'saved', 'week', 'tag:a'];
+  assert.deepEqual(toggleFilter(active, 'expired'), ['category:装修', 'saved', 'tag:a', 'expired']);
+  assert.deepEqual(toggleFilter(active, 'saved'), ['category:装修', 'week', 'tag:a']);
+  assert.deepEqual(toggleFilter(active, 'tag:b'), [...active, 'tag:b']);
+  assert.deepEqual(toggleFilter(['mood:平静', 'month:2025-12', 'photos'], 'month:2026-01'), [
+    'mood:平静',
+    'photos',
+    'month:2026-01',
+  ]);
+  assert.deepEqual(toggleFilter(['special:favorite', 'special:cooked'], 'special:uncooked'), [
+    'special:favorite',
+    'special:uncooked',
+  ]);
+  assert.deepEqual(toggleFilter(active, 'all'), []);
+});
+test('分数、全角数字及范围按完整数量计算，无效分数保留原文', () => {
+  const r = {
+    id: 'a',
+    title: '甲',
+    ingredients: [
+      '盐 1/2勺',
+      '牛奶 100-150ml',
+      '鸡蛋 １～２个',
+      '水 0.1 至 0.2 升',
+      '糖 1/0勺',
+      '油 1／4 大勺',
+    ],
+  };
+  const amounts = Object.fromEntries(
+    createGroceryList([r, { ...r, id: 'b', title: '乙' }]).items.map((item) => [
+      item.name,
+      item.amount,
+    ]),
+  );
+  assert.deepEqual(amounts, {
+    盐: '1 勺',
+    牛奶: '200–300 毫升',
+    鸡蛋: '2–4 个',
+    水: '200–400 毫升',
+    '糖 1/0勺': '按需购买',
+    油: '0.5 大勺',
+  });
+});
+test('移除菜谱最后一个采购项后允许再次加入，不影响同名菜谱', () => {
+  const a = { id: 'a', title: '汤', ingredients: ['青菜 1棵'] };
+  const b = { id: 'b', title: '汤', ingredients: ['番茄 2个'] };
+  const list = createGroceryList([a, b]);
+  const next = keepRows(
+    list,
+    list.items.filter((row) => row.name !== '青菜'),
+  );
+  assert.equal(inGroceryList(next, a), false);
+  assert.equal(inGroceryList(next, b), true);
+  assert.equal(appendRecipes(next, [a]).added, 1);
+});
+test('更新菜谱只替换它的待买份额，已购、手动项及其他菜谱用量不变', () => {
+  const a = { id: 'a', title: '甲', ingredients: ['水 200ml', '红茶 1包'] };
+  const b = { id: 'b', title: '乙', ingredients: ['水 0.1升'] };
+  const list = createGroceryList([a, b]);
+  list.items.find((row) => row.name === '红茶').checked = true;
+  list.items.push({ name: '保鲜膜', amount: '', sources: [], checked: false });
+  const changed = { ...a, ingredients: ['水 300ml', '红茶 1包', '糖 20克'] };
+  assert.equal(changedIngredients(list, changed), true);
+  const next = refreshIngredients(list, changed);
+  assert.equal(next.items.find((row) => row.name === '水').amount, '400 毫升');
+  assert.equal(next.items.filter((row) => row.name === '红茶').length, 1);
+  assert.ok(next.items.find((row) => row.name === '红茶').checked);
+  assert.ok(next.items.some((row) => row.name === '保鲜膜'));
+  assert.equal(changedIngredients(next, changed), false);
+  assert.equal(list.items.find((row) => row.name === '水').amount, '300 毫升');
+  const empty = createGroceryList([{ ...a, ingredients: [] }]);
+  assert.deepEqual(refreshIngredients(empty, a).missing, []);
+});
+
+test('采购清单合计后再取整，带分数保留原文，旧清单仅在可以拆分时提供更新', () => {
+  const recipe = { id: 'a', title: '甲', ingredients: ['盐 1/3勺', '蜂蜜 1½勺'] };
+  const list = createGroceryList([recipe, { ...recipe, id: 'b' }, { ...recipe, id: 'c' }]);
+  assert.equal(list.items.find((v) => v.name === '盐').amount, '1 勺');
+  assert.equal(list.items.find((v) => v.name === '蜂蜜 1½勺').amount, '按需购买');
+  const old = {
+    titles: ['甲'],
+    items: [{ name: '盐', sources: ['甲'], amount: '3 勺', checked: false }],
+    missing: [],
+  };
+  assert.equal(changedIngredients(old, recipe), true);
+  assert.equal(
+    refreshIngredients(old, recipe).items.find((v) => v.name === '盐').amount,
+    '0.333333 勺',
+  );
+  old.items[0].sources.push('乙');
+  assert.equal(changedIngredients(old, recipe), false);
+});
+
+test('取景裁切与竖屏预览一致，横屏摄像头裁两边，竖屏裁上下', () => {
+  assert.deepEqual(frameCrop(1920, 1080), { x: 555, y: 0, w: 810, h: 1080 });
+  assert.deepEqual(frameCrop(1080, 1920), { x: 0, y: 240, w: 1080, h: 1440 });
+  assert.deepEqual(frameCrop(900, 1200), { x: 0, y: 0, w: 900, h: 1200 });
+});
+
+test('我的参考只显示拍照参考分类中未删除的图片，保留对应资料入口', () => {
+  const doc = {
+    id: 'a',
+    title: '一张照片',
+    category: '拍照参考',
+    attachments: [
+      { id: 'photo1', type: 'image/webp' },
+      { id: 'pdf', type: 'application/pdf' },
+      { id: 'photo2', type: 'image/jpeg' },
+    ],
+  };
+  const refs = referenceGuides([
+    doc,
+    { ...doc, id: 'b', category: '其他' },
+    { ...doc, id: 'c', deletedAt: 1 },
+  ]);
+  assert.deepEqual(
+    refs.map((item) => [item.attachmentId, item.documentId]),
+    [
+      ['photo1', 'a'],
+      ['photo2', 'a'],
+    ],
+  );
+  assert.equal(referenceGuides([{ ...doc, category: '家庭' }]).length, 0);
+});
+
+test('拍摄模板的示例图和插画都存在并已加入离线缓存', () => {
+  const worker = readFileSync(new URL('../public/service-worker.js', import.meta.url), 'utf8');
+  for (const subject of ['美食', '人像'])
+    assert.equal(presets.filter((item) => item.subject === subject).length, 4);
+  assert.equal(new Set(presets.map((item) => item.id)).size, presets.length);
+  for (const { id, source } of [...presets, { id: 'camera', source: '/studio/camera.webp' }]) {
+    assert.ok(existsSync(new URL('../public' + source, import.meta.url)));
+    assert.ok(worker.includes("'" + id + "'"));
+  }
+});
+
+test('实拍参考逐张对应独立本地 WebP 和摄影来源', () => {
+  assert.equal(photographs.length, 3000);
+  for (const keys of [
+    photographs.map((p) => p.id),
+    photographs.map((p) => p.credit.slug),
+    photographs.map((p) => p.source),
+  ]) {
+    assert.equal(new Set(keys).size, photographs.length);
+  }
+  const hashes = new Set();
+  let size = 0;
+  for (const photo of photographs) {
+    assert.match(photo.source, /^\/gallery\/\d+\.webp$/);
+    assert.ok(photo.title && photo.credit.author && photo.credit.slug);
+    const image = readFileSync(new URL('../public' + photo.source, import.meta.url));
+    assert.equal(image.toString('ascii', 8, 12), 'WEBP');
+    assert.equal(image.length, photo.bytes);
+    assert.ok(photo.style && photo.lighting && photo.credit.width && photo.credit.height);
+    hashes.add(createHash('sha256').update(image).digest('hex'));
+    size += image.length;
+  }
+  assert.equal(hashes.size, 3000);
+  assert.ok(size < 160 * 1024 * 1024);
+});
+
+test('全场景推荐不重不漏，按场景下载覆盖全部主题', () => {
+  assert.equal(scenes.length, 14);
+  assert.equal(inspiration.length, 3000);
+  assert.equal(new Set(inspiration.map((p) => p.id)).size, 3000);
+  assert.deepEqual(
+    inspiration.slice(0, scenes.length).map((p) => p.subject),
+    scenes,
+  );
+  for (const scene of scenes) {
+    const pack = explorePhotos(scene, '', 0);
+    assert.ok(pack.length > 25, scene);
+    assert.ok(pack.every((p) => p.subject === scene && p.position && p.composition && p.light));
+    assert.ok(pack.reduce((sum, p) => sum + p.bytes, 0) < 32 * 1024 * 1024);
+  }
+  for (const query of [
+    '海边日落',
+    '咖啡馆拍照',
+    '引导线',
+    '三分法',
+    '对称',
+    '雨天街道',
+    '雪景',
+    '夜景',
+    '猫咪',
+    '城市街拍',
+    '花草',
+    '黑白',
+    '旅行',
+  ])
+    assert.ok(searchPhotos(photographs, query).length > 0, query);
+});
+test('实拍按拍摄主题分组，每组有多张照片和完整拍摄提示', () => {
+  assert.equal(topicsFor('美食').length + topicsFor('人像').length, 19);
+  for (const [subject, count] of [
+    ['美食', 192],
+    ['人像', 168],
+  ]) {
+    const photos = explorePhotos(subject, '', 0);
+    assert.equal(photos.length, count);
+    assert.equal(new Set(photos.map((p) => p.id)).size, count);
+    const topics = topicsFor(subject);
+    assert.equal(new Set(photos.slice(0, topics.length).map((p) => p.label)).size, topics.length);
+    for (const topic of topics) {
+      const group = explorePhotos(subject, topic, 0);
+      assert.ok(group.length >= 15);
+      assert.ok(
+        group.every(
+          (p) =>
+            p.label === topic && p.subject === subject && p.position && p.composition && p.light,
+        ),
+      );
+    }
+  }
+  assert.deepEqual(explorePhotos('我的参考', '', 0), []);
+  assert.deepEqual(explorePhotos('人像', '轮廓模板', 0), []);
+});
+
+test('换一批会轮换照片，浏览到末尾后从头接续', () => {
+  for (const topic of ['', ...topicsFor('美食')]) {
+    const list = explorePhotos('美食', topic, 0);
+    assert.deepEqual(explorePhotos('美食', topic, 8), [...list.slice(8), ...list.slice(0, 8)]);
+    assert.deepEqual(explorePhotos('美食', topic, list.length), list);
+  }
+});
+
+test('拍照搜索支持多词组合、主题、常用说法和英文摄影师', () => {
+  assert.equal(searchPhotos(photographs, '   '), photographs);
+  const cakes = searchPhotos(photographs, '  蛋糕   特写 ');
+  assert.ok(cakes.length >= 2);
+  assert.ok(cakes.every((photo) => photo.title.includes('蛋糕') && photo.label === '细节特写'));
+  assert.ok(searchPhotos(photographs, '人像 靠窗').some((photo) => photo.title === '窗边托腮'));
+  assert.ok(searchPhotos(photographs, '人像 背影').some((photo) => photo.title === '登顶背影'));
+  assert.ok(
+    searchPhotos(photographs, 'ＨＵＭＰＨＲＥＹ 俯拍').some(
+      (photo) => photo.title === '莓果华夫饼',
+    ),
+  );
+  assert.equal(searchPhotos(photographs, '美食 坐姿').length, 0);
+  assert.equal(searchPhotos(photographs, '没有这样的参考照片').length, 0);
+});
+
+test('可查找轮廓模板、导入图片的文件名与资料信息，跳过已删除资料', () => {
+  const doc = {
+    id: 'doc',
+    category: '拍照参考',
+    title: '周末野餐',
+    description: '山顶日落',
+    tags: ['露营'],
+    attachments: [{ id: 'file', name: 'SunSet.JPG', type: 'image/jpeg' }],
+  };
+  const guides = [
+    ...photographs,
+    ...presets,
+    ...referenceGuides([doc, { ...doc, id: 'old', deletedAt: 1 }]),
+  ];
+  assert.deepEqual(
+    searchPhotos(guides, '野餐 sunset 日落 露营').map((item) => item.id),
+    ['ref:file'],
+  );
+  assert.deepEqual(
+    searchPhotos(guides, '轮廓模板 窗边').map((item) => item.id),
+    ['sit'],
+  );
+  assert.equal(searchPhotos(guides, '实拍').length, 3000);
+});
+
+test('批量整理跳过超限及未变化的记录，不截断原标签', () => {
+  const full = Array.from({ length: 12 }, (_, i) => '标签' + i);
+  const records = [
+    { id: 'full', category: '常用', tags: full },
+    { id: 'same', category: '常用', tags: ['新增'] },
+    { id: 'ok', category: '常用', tags: full.slice(0, 11) },
+  ];
+  assert.equal(parseTags([...full, '新增'].join('，')).length, 13);
+  const plan = planOrganization(records, undefined, ['新增']);
+  assert.deepEqual(
+    plan.map((entry) => entry.original.id),
+    ['ok'],
+  );
+  assert.equal(plan[0].updated.tags.length, 12);
+  assert.equal(plan[0].updated.tags.at(-1), '新增');
+  assert.deepEqual(records[0].tags, full);
+  assert.equal(planOrganization(records, '其他', []).length, 3);
+});
+
+function offlineInstall({ failures = 0, version = 'current', brokenImage = false } = {}) {
+  const events = {};
+  const stores = new Map();
+  let attempts = 0;
+  const self = {
+    location: { href: 'https://localhost/service-worker.js?v=current' },
+    addEventListener: (name, cb) => (events[name] = cb),
+  };
+  const caches = {
+    open: async (name) => {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const data = stores.get(name);
+      return {
+        keys: async () =>
+          [...data.keys()].map((path) => ({ url: new URL(path, 'https://localhost').href })),
+        put: async (path, res) => data.set(path, res),
+        match: async (path) => data.get(path)?.clone(),
+      };
+    },
+  };
+  const fetch = async (path) => {
+    if (path === '/offline-assets.json')
+      return Response.json({
+        version,
+        entry: '/assets/main.js',
+        reader: [],
+        deferred: ['/assets/PhotoPage.js', '/assets/photo-index.js'],
+        gallery: ['/gallery/1.webp'],
+      });
+    if (path === '/')
+      return new Response(
+        '<script src="/assets/main.js"></script><link href="/assets/styles.css">',
+      );
+    if (path === '/assets/main.js') {
+      if (++attempts <= failures) return new Response('offline', { status: 503 });
+      return new Response('app()', { headers: { 'content-type': 'application/javascript' } });
+    }
+    if (path.endsWith('.js'))
+      return new Response('gallery()', { headers: { 'content-type': 'application/javascript' } });
+    if (path.endsWith('.css'))
+      return new Response('body{}', { headers: { 'content-type': 'text/css' } });
+    if (brokenImage && path.startsWith('/gallery/'))
+      return new Response('missing', { status: 404 });
+    return new Response('image', { headers: { 'content-type': 'image/webp' } });
+  };
+  const worker = readFileSync(new URL('../public/service-worker.js', import.meta.url), 'utf8');
+  runInNewContext(worker, {
+    URL,
+    Response,
+    self,
+    caches,
+    fetch,
+    setTimeout: (callback) => callback(),
+  });
+  let pending;
+  events.install({ waitUntil: (promise) => (pending = promise) });
+  return { pending, stores, attempts: () => attempts };
+}
+
+test('主程序暂时下载失败会重试，安装不预下载任何实拍', async () => {
+  const install = offlineInstall({ failures: 1, brokenImage: true });
+  await install.pending;
+  assert.equal(install.attempts(), 2);
+  const cache = install.stores.get('life-manual-current');
+  assert.ok(cache.has('/') && cache.has('/assets/main.js') && cache.has('/assets/styles.css'));
+  assert.ok(cache.has('/assets/PhotoPage.js') && cache.has('/assets/photo-index.js'));
+  assert.ok(!install.stores.has('life-manual-gallery-v1'));
+});
+
+test('核心脚本持续失败时拒绝安装，避免用不完整的版本替代旧缓存', async () => {
+  const install = offlineInstall({ failures: 10 });
+  await assert.rejects(install.pending, /资源不可用/);
+  assert.equal(install.attempts(), 3);
+  assert.equal(install.stores.get('life-manual-current').has('/'), false);
+});
+test('不同发布版本的离线清单与页面不可混用', async () => {
+  const install = offlineInstall({ version: 'future' });
+  await assert.rejects(install.pending, /版本不匹配/);
+  assert.equal(install.attempts(), 0);
+});
+
+test('主屏幕首次备份提前到第七天，此后仍为三十天', () => {
+  const start = Date.UTC(2026, 0, 1);
+  const due = start + 7 * 86400000;
+  assert.equal(isBackupOverdue(start, due - 1, true), false);
+  assert.equal(isBackupOverdue(start, due, true), true);
+  assert.equal(isBackupOverdue(start, due), false);
+});
+test('缩略图与 3000 张实拍对应，浏览时不需要整套原图', () => {
+  let total = 0;
+  for (const photo of photographs) {
+    const preview = readFileSync(
+      new URL(
+        '../public' + photo.source.replace('/gallery/', '/gallery-preview/'),
+        import.meta.url,
+      ),
+    );
+    assert.equal(preview.toString('ascii', 8, 12), 'WEBP');
+    assert.ok(preview.length <= photo.bytes);
+    total += preview.length;
+  }
+  assert.ok(total < 35 * 1048576);
+});
+test('瀑布流保留全部高度，远距离滚动只挂载邻近卡片并保留焦点', () => {
+  const { rows, height } = layoutColumn(inspiration, 168, 73, 12);
+  assert.equal(rows.length, 3000);
+  assert.equal(height, rows.at(-1).bottom);
+  for (const row of [rows[0], rows[1250], rows.at(-1)]) {
+    const selected = visibleCards(rows, row.top - 800, row.top + 1600, rows[2].photo.id);
+    assert.ok(selected.length < 32 && selected.includes(row) && selected.includes(rows[2]));
+    assert.ok(
+      selected.every(
+        (r) => r === rows[2] || (r.bottom >= row.top - 800 && r.top <= row.top + 1600),
+      ),
+    );
+  }
+  const rotated = layoutColumn(inspiration, 250, 75, 18);
+  assert.ok(rotated.height > height);
+  assert.deepEqual(layoutColumn([], 168, 73, 12), { rows: [], height: 0 });
+});

@@ -1,0 +1,172 @@
+.scope-tabs {
+  display: flex;
+  gap: clamp(20px, 5vw, 42px);
+  border-bottom: 1px solid var(--app-line);
+}
+.scope-tabs + .library-viewbar {
+  border: 0;
+  margin-block: 8px;
+}
+.scope-tabs + .library-viewbar .library-tabs button {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 14px;
+  border: 0;
+  border-radius: 12px;
+}
+.scope-tabs + .library-viewbar .library-tabs {
+  gap: 4px;
+}
+.scope-tabs + .library-viewbar button[aria-pressed='true'] {
+  background: var(--app-accent-soft);
+}
+.review-link,
+.review-months button,
+.review-photos button,
+.review-memory,
+.storage-toggle {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: var(--app-accent);
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  text-align: left;
+}
+.review-link {
+  padding: 8px 14px;
+  margin-bottom: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--app-accent-soft);
+  border-radius: 14px;
+}
+.review-link span {
+  font-weight: 400;
+  border-left: 1px solid currentColor;
+  padding-left: 10px;
+  margin-left: 3px;
+}
+.review-memory {
+  width: 100%;
+  border-bottom: 1px solid var(--app-line);
+  color: var(--app-ink);
+}
+.review-memory time {
+  color: var(--clay);
+  font-size: 14px;
+  flex-shrink: 0;
+}
+.review-memory span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.review-photos,
+.review-months {
+  display: grid;
+  gap: 10px;
+}
+.review-photos {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.review-photos button {
+  background: var(--app-surface-soft);
+  border-radius: 14px;
+  aspect-ratio: 1;
+  overflow: hidden;
+}
+.review-photos .attachment-preview {
+  width: 100%;
+  height: 100%;
+}
+.review-months {
+  grid-template-columns: repeat(auto-fill, minmax(min(142px, 100%), 1fr));
+}
+.review-months button {
+  background: var(--app-accent-soft);
+  border-radius: 12px;
+  padding: 10px 12px;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.review-months small {
+  white-space: nowrap;
+}
+.storage-toggle {
+  width: 100%;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.storage-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.usage-bar {
+  display: flex;
+  background: var(--app-surface-soft);
+  height: 10px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.storage-report {
+  font-variant-numeric: tabular-nums;
+}
+.storage-report i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.storage-report [data-group='recipes'] {
+  background: var(--app-accent);
+}
+.storage-report [data-group='documents'] {
+  background: var(--clay);
+}
+.storage-report [data-group='notes'] {
+  background: #be983f;
+}
+.storage-report [data-group='trash'] {
+  background: #96928b;
+}
+.storage-report [data-group='unused'] {
+  background: #8775ad;
+}
+.mantine-Notifications-root .mantine-Notification-root {
+  border-color: var(--app-line);
+  background: var(--app-surface, var(--app-bg));
+  box-shadow: 0 6px 28px rgb(41 33 18/13%);
+  overflow-wrap: anywhere;
+}
+.mantine-Notifications-root .mantine-Notification-description {
+  color: var(--app-ink);
+  font-size: 14px;
+}
+.mantine-Notification-root .mantine-Button-root {
+  min-height: 40px;
+}
+
+.library-active-filter {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.library-active-filter button {
+  max-width: 100%;
+  min-height: 36px;
+}
+.detail-toolbar button {
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (max-width: 600px) {
+  .library-tabs button,
+  .recipe-tools button,
+  .scope-tabs + .library-viewbar .library-tabs button {
+    min-height: 44px;
+  }
+}

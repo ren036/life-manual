@@ -1,41 +1,25 @@
+import { EditConflict } from '../storage/revisions';
+import { screenshotTitle } from '../recipes';
 import {
   ActionIcon,
   Button,
   Checkbox,
   Chip,
-  Collapse,
   Fieldset,
   Group,
-  MultiSelect,
-  NumberInput,
-  Paper,
-  Progress,
-  SegmentedControl,
-  Select,
   Stack,
-  Text,
   Textarea,
   TextInput,
   Title,
 } from '@mantine/core';
-import {
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  Plus,
-  ScanText,
-  SlidersHorizontal,
-  Trash2,
-} from 'lucide-react';
-import { useRef, useState, type SetStateAction } from 'react';
+import { ArrowDown, ArrowUp, Plus, ScanText, Trash2 } from 'lucide-react';
+import { useMemo, useRef, useState, type SetStateAction } from 'react';
 import { useEditorDraft } from '../hooks/useEditorDraft';
 import { EditorSheet } from './EditorSheet';
 import { recordAttachments } from '../attachments';
-import { categoryOptions, parseTags } from '../categories';
-import { recognizeDocument } from '../ocr';
-import { parseRelatedRecordKey, relatedRecordKey } from '../relatedRecords';
-import { monthDayForRepeat } from '../recurrence';
-import { getAttachmentFiles } from '../storage/database';
+import { categoryOptions, parseTags, tagLimit } from '../categories';
+import { ImageRecognition } from './ImageRecognition';
+import { appendRecognizedText, newLines, type RecipeText } from '../recognizedText';
 import { AttachmentPicker } from './AttachmentPicker';
 import type {
   AddMode,
@@ -44,24 +28,15 @@ import type {
   DraftAttachment,
   PendingAttachment,
   Recipe,
-  RelatedRecordRef,
-  TaskItem,
-  TaskPriority,
-  TaskRepeat,
-  TaskRepeatUnit,
-  TaskOverduePolicy,
 } from '../types';
 
-type SavedItem = Recipe | DocumentItem | TaskItem;
+type SavedItem = Recipe | DocumentItem;
 interface Props {
   open: boolean;
   mode: AddMode;
   initialItem?: SavedItem;
   onClose: () => void;
   onSave: (item: SavedItem, files: PendingAttachment[]) => Promise<void>;
-  relatedRecordOptions?: { value: string; label: string }[];
-  defaultRelatedRecord?: RelatedRecordRef;
-  defaultTask?: { title: string; dueDate?: string };
 }
 interface DraftStep {
   id: string;
@@ -72,7 +47,6 @@ const metadata = ({ id, name, type }: DraftAttachment): Attachment => ({ id, nam
 const labels: Record<AddMode, string> = {
   recipes: '记一道菜',
   documents: '保存资料',
-  tasks: '新建待办',
 };
 
 function parseIngredients(value: string): string[] {
@@ -84,72 +58,34 @@ function parseIngredients(value: string): string[] {
 
 export function AddRecordSheet(props: Props) {
   return props.open ? (
-    <RecordEditor
-      key={
-        props.mode +
-        ':' +
-        (props.initialItem?.id || 'new') +
-        ':' +
-        (props.defaultRelatedRecord?.id || '')
-      }
-      {...props}
-    />
+    <RecordEditor key={props.mode + ':' + (props.initialItem?.id || 'new')} {...props} />
   ) : null;
 }
-function initialDraft(
-  initialItem?: SavedItem,
-  defaultRelatedRecord?: RelatedRecordRef,
-  defaultTask?: { title: string; dueDate?: string },
-) {
-  const task = initialItem && 'completed' in initialItem ? initialItem : undefined;
-  const record = initialItem && !('completed' in initialItem) ? initialItem : undefined;
+
+function initialDraft(record?: SavedItem) {
   return {
-    title: initialItem?.title || defaultTask?.title || '',
-    detail: initialItem
-      ? 'description' in initialItem
-        ? initialItem.description
-        : initialItem.notes
-      : '',
-    category: initialItem?.category || '',
-    ingredients:
-      initialItem && 'ingredients' in initialItem ? initialItem.ingredients.join('\n') : '',
-    tags: (initialItem?.tags || []).join('，'),
-    dueDate: task?.dueDate || defaultTask?.dueDate || '',
+    title: record?.title || '',
+    detail: record ? ('description' in record ? record.description : record.notes) : '',
+    category: record?.category || '',
+    ingredients: record && 'ingredients' in record ? record.ingredients.join('\n') : '',
+    tags: (record?.tags || []).join('，'),
     expiryDate: record && 'expiryDate' in record ? record.expiryDate || '' : '',
     ocrText: record && 'ocrText' in record ? record.ocrText || '' : '',
-    priority: (task?.priority || '普通') as TaskPriority,
-    repeat: (task?.repeat || '不重复') as TaskRepeat,
-    repeatInterval: task?.repeatInterval || 1,
-    repeatUnit: (task?.repeatUnit || '天') as TaskRepeatUnit,
-    repeatWeekdays: (task?.repeatWeekdays || []).map(String),
-    repeatMonthDay: task ? monthDayForRepeat(task.dueDate || '', task.repeatMonthDay) : 1,
-    repeatEndDate: task?.repeatEndDate || '',
-    overduePolicy: (task?.overduePolicy || '按原计划顺延') as TaskOverduePolicy,
     important: record && 'important' in record ? record.important : false,
+    coverId: record && 'ingredients' in record ? record.coverId : undefined,
     favorite: record && 'ingredients' in record ? !!record.favorite : false,
-    relatedRecord: (task?.relatedRecord
-      ? relatedRecordKey(task.relatedRecord)
-      : defaultRelatedRecord
-        ? relatedRecordKey(defaultRelatedRecord)
-        : null) as string | null,
     files: record ? (recordAttachments(record) as DraftAttachment[]) : ([] as DraftAttachment[]),
     steps: (record?.steps?.map((step) => ({ ...step, attachments: [...step.attachments] })) ||
       []) as DraftStep[],
   };
 }
-function RecordEditor({
-  mode,
-  initialItem,
-  onClose,
-  onSave,
-  relatedRecordOptions = [],
-  defaultRelatedRecord,
-  defaultTask,
-}: Props) {
+function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
+  // 保留旧草稿键末尾的分隔符及版本对象，以便继续编辑升级前的草稿。
   const draft = useEditorDraft(
-    mode + ':' + (initialItem?.id || 'new') + ':' + (defaultRelatedRecord?.id || ''),
-    initialDraft(initialItem, defaultRelatedRecord, defaultTask),
-    { initialItem, defaultRelatedRecord, defaultTask },
+    mode + ':' + (initialItem?.id || 'new') + ':',
+    initialDraft(initialItem),
+    { initialItem },
+    initialItem ? { store: mode, id: initialItem.id } : undefined,
   );
   const {
     title,
@@ -157,59 +93,41 @@ function RecordEditor({
     category,
     ingredients,
     tags,
-    dueDate,
     expiryDate,
     ocrText,
-    priority,
-    repeat,
-    repeatInterval,
-    repeatUnit,
-    repeatWeekdays,
-    repeatMonthDay,
-    repeatEndDate,
-    overduePolicy,
     important,
     favorite,
-    relatedRecord,
+    coverId,
     files,
     steps,
   } = draft.value;
+  const isNewRecipe = mode === 'recipes' && !initialItem;
+  const fallbackTitle = useMemo(() => {
+    const first = files[0] ?? steps.find((step) => step.attachments.length)?.attachments[0];
+    return isNewRecipe && first ? screenshotTitle(first.name) : '';
+  }, [isNewRecipe, files, steps]);
+  const recipeDetails = useRef<HTMLDetailsElement>(null);
+  const moreOptions = useRef<HTMLDetailsElement>(null);
   const setTitle = (next: SetStateAction<typeof title>) => draft.setField('title', next);
   const setDetail = (next: SetStateAction<typeof detail>) => draft.setField('detail', next);
   const setCategory = (next: SetStateAction<typeof category>) => draft.setField('category', next);
   const setIngredients = (next: SetStateAction<typeof ingredients>) =>
     draft.setField('ingredients', next);
   const setTags = (next: SetStateAction<typeof tags>) => draft.setField('tags', next);
-  const setDueDate = (next: SetStateAction<typeof dueDate>) => draft.setField('dueDate', next);
   const setExpiryDate = (next: SetStateAction<typeof expiryDate>) =>
     draft.setField('expiryDate', next);
   const setOcrText = (next: SetStateAction<typeof ocrText>) => draft.setField('ocrText', next);
-  const setPriority = (next: SetStateAction<typeof priority>) => draft.setField('priority', next);
-  const setRepeat = (next: SetStateAction<typeof repeat>) => draft.setField('repeat', next);
-  const setRepeatInterval = (next: SetStateAction<typeof repeatInterval>) =>
-    draft.setField('repeatInterval', next);
-  const setRepeatUnit = (next: SetStateAction<typeof repeatUnit>) =>
-    draft.setField('repeatUnit', next);
-  const setRepeatWeekdays = (next: SetStateAction<typeof repeatWeekdays>) =>
-    draft.setField('repeatWeekdays', next);
-  const setRepeatMonthDay = (next: SetStateAction<typeof repeatMonthDay>) =>
-    draft.setField('repeatMonthDay', next);
-  const setRepeatEndDate = (next: SetStateAction<typeof repeatEndDate>) =>
-    draft.setField('repeatEndDate', next);
-  const setOverduePolicy = (next: SetStateAction<typeof overduePolicy>) =>
-    draft.setField('overduePolicy', next);
   const setImportant = (next: SetStateAction<typeof important>) =>
     draft.setField('important', next);
   const setFavorite = (next: SetStateAction<typeof favorite>) => draft.setField('favorite', next);
-  const setRelatedRecord = (next: SetStateAction<typeof relatedRecord>) =>
-    draft.setField('relatedRecord', next);
   const setFiles = (next: SetStateAction<typeof files>) => draft.setField('files', next);
   const setSteps = (next: SetStateAction<typeof steps>) => draft.setField('steps', next);
-  const [ocrRunning, setOcrRunning] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrOpen, setOcrOpen] = useState(false);
+  const images = [...files, ...steps.flatMap((step) => step.attachments)].filter((file) =>
+    file.type.startsWith('image/'),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [emptyStep] = useState<DraftStep>(() => ({
     id: crypto.randomUUID(),
     text: '',
@@ -238,6 +156,9 @@ function RecordEditor({
   function moveAttachmentToStep(attachmentId: string, stepId?: string) {
     const attachment = files.find((file) => file.id === attachmentId);
     if (!attachment || (stepId && !steps.some((step) => step.id === stepId))) return;
+    if (mode === 'documents' && moreOptions.current) moreOptions.current.open = true;
+    if (mode === 'recipes' && recipeDetails.current) recipeDetails.current.open = true;
+    if (coverId === attachmentId) draft.setField('coverId', undefined);
     const destinationId = stepId || crypto.randomUUID();
     setSteps((current) =>
       stepId
@@ -262,47 +183,49 @@ function RecordEditor({
       ),
     );
   }
-  async function runOcr() {
-    const attachment = files.find((file) => file.type.startsWith('image/'));
-    if (!attachment) {
-      setError('请先添加或拍摄一张资料图片。');
-      return;
-    }
-    setOcrRunning(true);
-    setOcrProgress(0);
-    setError('');
-    try {
-      const file = attachment.file || (await getAttachmentFiles([attachment]))[0]?.file;
-      if (!file) throw new Error('missing image');
-      const text = await recognizeDocument(file, (progress) => setOcrProgress(progress.progress));
-      if (!text) {
-        setError('没有识别到文字，可以换一张更清晰、光线更均匀的图片。');
-        return;
-      }
-      setOcrText((current) => [current.trim(), text].filter(Boolean).join('\n\n'));
-    } catch {
-      setError('文字识别失败，请检查图片和设备存储空间后重试。');
-    } finally {
-      setOcrRunning(false);
-    }
+  function applyRecognition(pages: string[], recipe?: RecipeText) {
+    if (recipe) {
+      if (recipe.title.trim()) setTitle(recipe.title.trim());
+      const additions = newLines(
+        parseIngredients(ingredients),
+        parseIngredients(recipe.ingredients),
+      );
+      if (additions.length)
+        setIngredients([ingredients.trim(), ...additions].filter(Boolean).join('\n'));
+      const extra = newLines(
+        steps.flatMap((step) => step.text.split('\n')),
+        recipe.steps.split('\n'),
+      );
+      if (extra.length)
+        setSteps([
+          ...steps,
+          ...extra.map((text) => ({ id: crypto.randomUUID(), text, attachments: [] })),
+        ]);
+      if (recipeDetails.current) recipeDetails.current.open = true;
+    } else setOcrText((current) => appendRecognizedText(current, pages));
+    setOcrOpen(false);
   }
   async function submit() {
-    if (!title.trim() || savingRef.current || attachmentBusy || !draft.ready) return;
-    if (mode === 'tasks' && repeat !== '不重复' && !dueDate) {
-      setError('重复待办需要设置首次截止日期。');
+    if (parseTags(tags).length > tagLimit) {
+      setError('标签最多 ' + tagLimit + ' 个，请删减后保存。');
+      if (moreOptions.current) moreOptions.current.open = true;
       return;
     }
-    if (repeatEndDate && dueDate && repeatEndDate < dueDate) {
-      setError('重复结束日期不能早于首次截止日期。');
+    if (
+      !(title.trim() || fallbackTitle) ||
+      ocrOpen ||
+      savingRef.current ||
+      attachmentBusy ||
+      !draft.ready
+    )
       return;
-    }
     savingRef.current = true;
     setSaving(true);
     setError('');
     try {
       const base = {
         id: initialItem?.id || crypto.randomUUID(),
-        title: title.trim(),
+        title: title.trim() || fallbackTitle,
         createdAt: initialItem?.createdAt ?? Date.now(),
       };
       const keptSteps = steps.filter((step) => step.text.trim() || step.attachments.length);
@@ -326,11 +249,12 @@ function RecordEditor({
           ingredients: parseIngredients(ingredients),
           category: category.trim() || '家常菜',
           favorite,
+          coverId: files.some((file) => file.id === coverId) ? coverId : undefined,
           cookingRecords:
             initialItem && 'ingredients' in initialItem ? initialItem.cookingRecords : undefined,
-          date: initialItem && !('completed' in initialItem) ? initialItem.date : '刚刚',
+          date: initialItem?.date ?? '刚刚',
         };
-      else if (mode === 'documents')
+      else
         item = {
           ...base,
           ...content,
@@ -339,302 +263,206 @@ function RecordEditor({
           important,
           expiryDate: expiryDate || undefined,
           ocrText: ocrText.trim() || undefined,
-          date: initialItem && !('completed' in initialItem) ? initialItem.date : '刚刚',
+          date: initialItem?.date ?? '刚刚',
           isImage: files[0]?.type.startsWith('image/'),
-        };
-      else
-        item = {
-          ...base,
-          notes: detail.trim(),
-          category: category.trim() || '生活',
-          tags: content.tags,
-          dueDate: dueDate || undefined,
-          priority,
-          repeat: repeat === '不重复' ? undefined : repeat,
-          repeatInterval: repeat === '自定义' ? repeatInterval : undefined,
-          repeatUnit: repeat === '自定义' ? repeatUnit : undefined,
-          repeatWeekdays:
-            repeat === '每周' || (repeat === '自定义' && repeatUnit === '周')
-              ? repeatWeekdays.map(Number)
-              : undefined,
-          repeatMonthDay:
-            repeat === '每月' || (repeat === '自定义' && repeatUnit === '月')
-              ? repeatMonthDay
-              : undefined,
-          repeatEndDate: repeat === '不重复' ? undefined : repeatEndDate || undefined,
-          repeatAnchorDate:
-            repeat === '不重复'
-              ? undefined
-              : initialItem && 'completed' in initialItem
-                ? initialItem.repeatAnchorDate || initialItem.dueDate || dueDate
-                : dueDate,
-          overduePolicy: repeat === '不重复' ? undefined : overduePolicy,
-          relatedRecord: parseRelatedRecordKey(relatedRecord),
-          completed: initialItem && 'completed' in initialItem ? initialItem.completed : false,
-          completedAt:
-            initialItem && 'completed' in initialItem ? initialItem.completedAt : undefined,
-          generatedFromTaskId:
-            initialItem && 'completed' in initialItem ? initialItem.generatedFromTaskId : undefined,
         };
       const newFiles = [...files, ...keptSteps.flatMap((step) => step.attachments)].filter(
         (attachment): attachment is PendingAttachment => !!attachment.file,
       );
-      await onSave(item, mode === 'tasks' ? [] : newFiles);
+      await onSave(item, newFiles);
       await draft.complete();
-    } catch {
-      setError('保存失败，内容已保留。请检查设备存储空间后重试。');
+    } catch (error) {
+      setError(
+        error instanceof EditConflict
+          ? error.message
+          : '保存失败，内容已保留。请检查设备存储空间后重试。',
+      );
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
   }
   const close = () => {
-    if (!savingRef.current && !ocrRunning && !attachmentBusy && draft.ready)
-      void draft.close(onClose);
+    if (!savingRef.current && !ocrOpen && !attachmentBusy && draft.ready) void draft.close(onClose);
   };
+  const stepEditor = (
+    <Stack gap="sm" component="section" aria-label="步骤编辑">
+      {visibleSteps.map((step, index) => (
+        <Stack gap="sm" key={step.id}>
+          {(steps.length > 1 ||
+            (steps.length > 0 && (mode === 'documents' || step.attachments.length > 0))) && (
+            <Group justify="space-between">
+              <Group gap={5}>
+                <ActionIcon
+                  size={44}
+                  type="button"
+                  variant="default"
+                  disabled={index === 0}
+                  aria-label={`上移步骤 ${index + 1}`}
+                  onClick={() => moveStep(index, -1)}
+                >
+                  <ArrowUp size={17} />
+                </ActionIcon>
+                <ActionIcon
+                  size={44}
+                  type="button"
+                  variant="default"
+                  disabled={index === steps.length - 1}
+                  aria-label={`下移步骤 ${index + 1}`}
+                  onClick={() => moveStep(index, 1)}
+                >
+                  <ArrowDown size={17} />
+                </ActionIcon>
+                <ActionIcon
+                  size={44}
+                  type="button"
+                  variant="light"
+                  color="red"
+                  aria-label={`删除步骤 ${index + 1}`}
+                  onClick={() => setSteps(steps.filter((item) => item.id !== step.id))}
+                >
+                  <Trash2 size={17} />
+                </ActionIcon>
+              </Group>
+            </Group>
+          )}
+          <Textarea
+            label={
+              steps.length > 1 ? `步骤 ${index + 1}` : mode === 'recipes' ? '做法' : '操作步骤'
+            }
+            value={step.text}
+            onChange={(e) =>
+              setSteps(
+                visibleSteps.map((item) =>
+                  item.id === step.id ? { ...item, text: e.currentTarget.value } : item,
+                ),
+              )
+            }
+            placeholder={mode === 'recipes' ? '写下做法，可以分行记录' : '写下操作步骤'}
+            autosize
+            minRows={2}
+            radius="md"
+          />
+          <AttachmentPicker
+            files={step.attachments}
+            onBusyChange={(busy) => pickerBusy(step.id, busy)}
+            imagesOnly={mode === 'recipes'}
+            enableCamera={mode === 'recipes'}
+            label={mode === 'recipes' ? '添加步骤图片' : '添加步骤附件'}
+            showHint={false}
+            onReturn={(attachmentId) => returnAttachment(step.id, attachmentId)}
+            onChange={(attachments) =>
+              setSteps((current) =>
+                (current.length ? current : [emptyStep]).map((item) =>
+                  item.id === step.id ? { ...item, attachments } : item,
+                ),
+              )
+            }
+          />
+        </Stack>
+      ))}
+      {(mode === 'documents' ||
+        steps.some((step) => step.text.trim() || step.attachments.length)) && (
+        <Button
+          type="button"
+          variant="subtle"
+          leftSection={<Plus size={18} />}
+          onClick={() =>
+            setSteps([...steps, { id: crypto.randomUUID(), text: '', attachments: [] }])
+          }
+        >
+          {mode === 'documents' && !steps.length ? '添加操作步骤' : '添加一步'}
+        </Button>
+      )}
+    </Stack>
+  );
   return (
     <EditorSheet
       draft={draft}
       onSave={() => void submit()}
       saveLabel={initialItem ? '保存修改' : '保存'}
-      canSave={!!title.trim() && !attachmentBusy}
-      busy={saving || ocrRunning || attachmentBusy}
+      canSave={!!(title.trim() || fallbackTitle) && !attachmentBusy}
+      busy={saving || attachmentBusy}
+      suspended={ocrOpen}
       error={error}
       onClose={close}
       title={
         <Stack gap={0}>
           <Title order={3} id="add-title">
-            {initialItem
-              ? mode === 'recipes'
-                ? '编辑菜谱'
-                : mode === 'documents'
-                  ? '编辑资料'
-                  : '编辑待办'
-              : labels[mode]}
+            {initialItem ? (mode === 'recipes' ? '编辑菜谱' : '编辑资料') : labels[mode]}
           </Title>
         </Stack>
       }
     >
-      <Fieldset disabled={saving || ocrRunning || !draft.ready} variant="unstyled">
+      <Fieldset disabled={saving || ocrOpen || !draft.ready} variant="unstyled">
         <Stack gap="md">
           <TextInput
-            data-autofocus={mode === 'tasks' ? true : undefined}
-            required
-            label={mode === 'recipes' ? '菜名' : mode === 'documents' ? '资料名称' : '要做什么'}
+            required={!fallbackTitle}
+            label={mode === 'recipes' ? '菜名' : '资料名称'}
             value={title}
             onChange={(e) => setTitle(e.currentTarget.value)}
             placeholder={
-              mode === 'recipes'
-                ? '例如：番茄炒蛋'
-                : mode === 'documents'
-                  ? '例如：冰箱电子发票'
-                  : '例如：预约洗牙'
+              fallbackTitle || (mode === 'recipes' ? '例如：番茄炒蛋' : '例如：冰箱电子发票')
             }
+            description={fallbackTitle && !title.trim() ? '留空将使用默认菜名' : undefined}
             radius="md"
           />
-          {mode !== 'tasks' && (
-            <AttachmentPicker
-              files={files}
-              onBusyChange={(busy) => pickerBusy('main', busy)}
-              onChange={(next) => {
-                setFiles(next);
-                if (mode === 'documents' && !title.trim() && next[0]) {
-                  const filename = next[0].name.replace(/\.[^.]+$/, '');
-                  setTitle(
-                    /^(IMG_|DSC|image|photo|capture)/i.test(filename)
-                      ? '照片资料 · ' +
-                          new Intl.DateTimeFormat('zh-CN', {
-                            month: 'long',
-                            day: 'numeric',
-                          }).format(new Date())
-                      : filename,
-                  );
-                }
-              }}
-              destinations={steps.map((step, index) => ({
-                id: step.id,
-                label:
-                  '步骤 ' +
-                  (index + 1) +
-                  (step.text.trim() ? '：' + step.text.trim().slice(0, 20) : ''),
-              }))}
-              onMove={initialItem ? moveAttachmentToStep : undefined}
-              imagesOnly={mode === 'recipes'}
-              enableCamera
-              showHint={false}
-              label={mode === 'recipes' ? '添加照片' : '图片或文件'}
+          <AttachmentPicker
+            files={files}
+            onBusyChange={(busy) => pickerBusy('main', busy)}
+            onChange={(next) => {
+              setFiles(next);
+              if (mode === 'documents' && !title.trim() && next[0]) {
+                const filename = next[0].name.replace(/\.[^.]+$/, '');
+                setTitle(
+                  /^(IMG_|DSC|image|photo|capture)/i.test(filename)
+                    ? '照片资料 · ' +
+                        new Intl.DateTimeFormat('zh-CN', {
+                          month: 'long',
+                          day: 'numeric',
+                        }).format(new Date())
+                    : filename,
+                );
+              }
+            }}
+            destinations={steps.map((step, index) => ({
+              id: step.id,
+              label:
+                '步骤 ' +
+                (index + 1) +
+                (step.text.trim() ? '：' + step.text.trim().slice(0, 20) : ''),
+            }))}
+            onMove={moveAttachmentToStep}
+            imagesOnly={mode === 'recipes'}
+            enableCamera
+            showHint={false}
+            label={mode === 'recipes' ? '照片或截图' : '图片或文件'}
+            coverId={coverId}
+            onCoverChange={mode === 'recipes' ? (id) => draft.setField('coverId', id) : undefined}
+          />
+          {images.length > 0 && (
+            <Button
+              type="button"
+              variant="light"
+              disabled={attachmentBusy}
+              leftSection={<ScanText size={18} />}
+              onClick={() => setOcrOpen(true)}
+            >
+              {mode === 'recipes' ? '识别菜谱截图' : '识别图片文字'}
+            </Button>
+          )}
+          {ocrOpen && (
+            <ImageRecognition
+              images={images}
+              recipeTitle={mode === 'recipes' ? title : undefined}
+              onClose={() => setOcrOpen(false)}
+              onApply={applyRecognition}
             />
           )}
-
-          {mode === 'tasks' && (
-            <TextInput
-              type="date"
-              label="截止日期（可选）"
-              value={dueDate}
-              onInput={(e) => {
-                const value = e.currentTarget.value;
-                setDueDate(value);
-                if (value) setRepeatMonthDay(monthDayForRepeat(value));
-              }}
-              onChange={(e) => {
-                const value = e.currentTarget.value;
-                setDueDate(value);
-                if (value) setRepeatMonthDay(monthDayForRepeat(value));
-              }}
-              radius="md"
-            />
-          )}
-          {mode === 'tasks' && (
-            <>
-              <Textarea
-                label="备注"
-                value={detail}
-                onChange={(e) => setDetail(e.currentTarget.value)}
-                minRows={2}
-                autosize
-                radius="md"
-              />
-              <Button
-                type="button"
-                variant="light"
-                color="gray"
-                leftSection={<SlidersHorizontal size={17} />}
-                rightSection={
-                  <ChevronDown
-                    size={17}
-                    style={{ transform: advancedOpen ? 'rotate(180deg)' : undefined }}
-                  />
-                }
-                justify="space-between"
-                onClick={() => setAdvancedOpen((value) => !value)}
-                aria-expanded={advancedOpen}
-              >
-                更多设置
-              </Button>
-              <Collapse expanded={advancedOpen}>
-                <Stack gap="md">
-                  <Select
-                    label="分类"
-                    value={category}
-                    onChange={(value) => setCategory(value || '')}
-                    data={categoryOptions(mode, category)}
-                    allowDeselect={false}
-                  />
-                  <TextInput
-                    label="标签"
-                    value={tags}
-                    onChange={(e) => setTags(e.currentTarget.value)}
-                  />
-                  <>
-                    <Select
-                      label="关联菜谱或资料（可选）"
-                      placeholder="选择关联内容"
-                      value={relatedRecord}
-                      onChange={setRelatedRecord}
-                      data={relatedRecordOptions}
-                      searchable
-                      clearable
-                    />
-                    <Fieldset legend="优先级" variant="unstyled">
-                      <SegmentedControl
-                        fullWidth
-                        color="blue"
-                        value={priority}
-                        onChange={(value) => setPriority(value as TaskPriority)}
-                        data={['普通', '重要', '紧急']}
-                      />
-                    </Fieldset>
-                    <Select
-                      label="重复方式"
-                      value={repeat}
-                      onChange={(value) => {
-                        const nextRepeat = (value || '不重复') as TaskRepeat;
-                        setRepeat(nextRepeat);
-                        if (nextRepeat === '每月' && dueDate)
-                          setRepeatMonthDay(monthDayForRepeat(dueDate));
-                      }}
-                      data={['不重复', '每天', '每周', '每月', '自定义']}
-                      allowDeselect={false}
-                      radius="md"
-                    />
-                    {repeat === '自定义' && (
-                      <Group grow align="flex-start">
-                        <NumberInput
-                          label="间隔"
-                          value={repeatInterval}
-                          onChange={(value) => setRepeatInterval(Math.max(1, Number(value) || 1))}
-                          min={1}
-                          max={365}
-                          allowDecimal={false}
-                        />
-                        <Select
-                          label="周期单位"
-                          value={repeatUnit}
-                          onChange={(value) => setRepeatUnit((value || '天') as TaskRepeatUnit)}
-                          data={['天', '周', '月']}
-                          allowDeselect={false}
-                        />
-                      </Group>
-                    )}
-                    {(repeat === '每周' || (repeat === '自定义' && repeatUnit === '周')) && (
-                      <MultiSelect
-                        label="在星期几重复"
-                        description="不选择时沿用首次截止日期的星期"
-                        value={repeatWeekdays}
-                        onChange={setRepeatWeekdays}
-                        data={[
-                          { value: '1', label: '周一' },
-                          { value: '2', label: '周二' },
-                          { value: '3', label: '周三' },
-                          { value: '4', label: '周四' },
-                          { value: '5', label: '周五' },
-                          { value: '6', label: '周六' },
-                          { value: '0', label: '周日' },
-                        ]}
-                      />
-                    )}
-                    {(repeat === '每月' || (repeat === '自定义' && repeatUnit === '月')) && (
-                      <NumberInput
-                        label="每月日期"
-                        description="月份天数不足时使用当月最后一天"
-                        value={repeatMonthDay}
-                        onChange={(value) =>
-                          setRepeatMonthDay(Math.min(31, Math.max(1, Number(value) || 1)))
-                        }
-                        min={1}
-                        max={31}
-                        allowDecimal={false}
-                      />
-                    )}
-                    {repeat !== '不重复' && (
-                      <>
-                        <TextInput
-                          type="date"
-                          label="重复结束日期（可选）"
-                          value={repeatEndDate}
-                          onInput={(event) => setRepeatEndDate(event.currentTarget.value)}
-                          onChange={(event) => setRepeatEndDate(event.currentTarget.value)}
-                          min={dueDate || undefined}
-                        />
-                        <Select
-                          label="逾期后的下一次"
-                          value={overduePolicy}
-                          onChange={(value) =>
-                            setOverduePolicy((value || '按原计划顺延') as TaskOverduePolicy)
-                          }
-                          data={['按原计划顺延', '从完成日期顺延']}
-                          allowDeselect={false}
-                        />
-                      </>
-                    )}
-                  </>
-                </Stack>
-              </Collapse>
-            </>
-          )}
-          {mode !== 'tasks' && (
-            <>
-              {mode === 'recipes' && (
+          {mode === 'recipes' && (
+            <details className="editor-options" ref={recipeDetails} open={!isNewRecipe}>
+              <summary>{isNewRecipe ? '补充食材和做法' : '食材和做法'}</summary>
+              <Stack gap="md">
                 <Textarea
                   label="食材"
                   value={ingredients}
@@ -644,116 +472,35 @@ function RecordEditor({
                   minRows={2}
                   radius="md"
                 />
-              )}
-              {mode === 'documents' && (
-                <Textarea
-                  label="说明"
-                  value={detail}
-                  onChange={(e) => setDetail(e.currentTarget.value)}
-                  minRows={2}
-                  autosize
-                  radius="md"
-                />
-              )}
-              <Stack gap="sm" component="section" aria-label="步骤编辑">
-                {visibleSteps.map((step, index) => (
-                  <Stack gap="sm" key={step.id}>
-                    {(steps.length > 1 ||
-                      (steps.length > 0 &&
-                        (mode === 'documents' || step.attachments.length > 0))) && (
-                      <Group justify="space-between">
-                        <Group gap={5}>
-                          <ActionIcon
-                            size={44}
-                            type="button"
-                            variant="default"
-                            disabled={index === 0}
-                            aria-label={`上移步骤 ${index + 1}`}
-                            onClick={() => moveStep(index, -1)}
-                          >
-                            <ArrowUp size={17} />
-                          </ActionIcon>
-                          <ActionIcon
-                            size={44}
-                            type="button"
-                            variant="default"
-                            disabled={index === steps.length - 1}
-                            aria-label={`下移步骤 ${index + 1}`}
-                            onClick={() => moveStep(index, 1)}
-                          >
-                            <ArrowDown size={17} />
-                          </ActionIcon>
-                          <ActionIcon
-                            size={44}
-                            type="button"
-                            variant="light"
-                            color="red"
-                            aria-label={`删除步骤 ${index + 1}`}
-                            onClick={() => setSteps(steps.filter((item) => item.id !== step.id))}
-                          >
-                            <Trash2 size={17} />
-                          </ActionIcon>
-                        </Group>
-                      </Group>
-                    )}
-                    <Textarea
-                      label={
-                        steps.length > 1
-                          ? `步骤 ${index + 1}`
-                          : mode === 'recipes'
-                            ? '做法'
-                            : '操作步骤'
-                      }
-                      value={step.text}
-                      onChange={(e) =>
-                        setSteps(
-                          visibleSteps.map((item) =>
-                            item.id === step.id ? { ...item, text: e.currentTarget.value } : item,
-                          ),
-                        )
-                      }
-                      placeholder="写下做法，可以分行记录"
-                      autosize
-                      minRows={2}
-                      radius="md"
-                    />
-                    {steps.length > 0 &&
-                      (mode === 'documents' ||
-                        !!initialItem ||
-                        step.attachments.length > 0 ||
-                        steps.length > 1) && (
-                        <AttachmentPicker
-                          files={step.attachments}
-                          onBusyChange={(busy) => pickerBusy(step.id, busy)}
-                          imagesOnly={mode === 'recipes'}
-                          label={mode === 'recipes' ? '添加步骤图片' : '添加步骤附件'}
-                          showHint={false}
-                          onReturn={(attachmentId) => returnAttachment(step.id, attachmentId)}
-                          onChange={(attachments) =>
-                            setSteps(
-                              steps.map((item) =>
-                                item.id === step.id ? { ...item, attachments } : item,
-                              ),
-                            )
-                          }
-                        />
-                      )}
-                  </Stack>
-                ))}
-                {(mode === 'documents' ||
-                  steps.some((step) => step.text.trim() || step.attachments.length)) && (
-                  <Button
-                    type="button"
-                    variant="subtle"
-                    leftSection={<Plus size={18} />}
-                    onClick={() =>
-                      setSteps([...steps, { id: crypto.randomUUID(), text: '', attachments: [] }])
-                    }
-                  >
-                    {mode === 'documents' && !steps.length ? '添加操作步骤' : '添加一步'}
-                  </Button>
-                )}
+                {stepEditor}
               </Stack>
+            </details>
+          )}
+          {mode === 'documents' && (
+            <Textarea
+              label="说明"
+              value={detail}
+              onChange={(e) => setDetail(e.currentTarget.value)}
+              minRows={2}
+              autosize
+              radius="md"
+            />
+          )}
+          {mode === 'documents' && (ocrText || images.length > 0) && (
+            <details className="editor-options">
+              <summary>{ocrText ? '查看或编辑识别文字' : '手动补充识别文字'}</summary>
+              <Textarea
+                label="识别文字（可编辑，会参与搜索）"
+                value={ocrText}
+                onChange={(event) => setOcrText(event.currentTarget.value)}
+                minRows={4}
+                autosize
+              />
+            </details>
+          )}
+          <details className="editor-options" ref={moreOptions}>
+            <summary>{mode === 'recipes' ? '备注、分类与收藏' : '分类、到期日与操作步骤'}</summary>
+            <Stack gap="md">
               {mode === 'recipes' && (
                 <Textarea
                   label="心得与备注"
@@ -794,7 +541,7 @@ function RecordEditor({
                   label="标签（可选）"
                   value={tags}
                   onChange={(e) => setTags(e.currentTarget.value)}
-                  placeholder="用逗号分隔"
+                  placeholder="用逗号分隔，最多 12 个"
                   radius="md"
                 />
                 {mode === 'recipes' && (
@@ -814,41 +561,9 @@ function RecordEditor({
                   />
                 )}
               </Stack>
-              {mode === 'documents' &&
-                (ocrText || files.some((file) => file.type.startsWith('image/'))) && (
-                  <Paper withBorder radius="lg" p="md">
-                    <Stack gap="sm">
-                      <Button
-                        type="button"
-                        variant="light"
-                        leftSection={<ScanText size={18} />}
-                        loading={ocrRunning}
-                        disabled={!files.some((file) => file.type.startsWith('image/'))}
-                        onClick={() => void runOcr()}
-                      >
-                        识别首张图片文字
-                      </Button>
-                      {ocrRunning && (
-                        <Progress
-                          value={Math.round(ocrProgress * 100)}
-                          animated
-                          aria-label={`文字识别进度 ${Math.round(ocrProgress * 100)}%`}
-                        />
-                      )}
-                      {(ocrText || ocrRunning) && (
-                        <Textarea
-                          label="识别文字（可编辑，会参与搜索）"
-                          value={ocrText}
-                          onChange={(event) => setOcrText(event.currentTarget.value)}
-                          minRows={5}
-                          autosize
-                        />
-                      )}
-                    </Stack>
-                  </Paper>
-                )}
-            </>
-          )}
+              {mode === 'documents' && stepEditor}
+            </Stack>
+          </details>
         </Stack>
       </Fieldset>
     </EditorSheet>

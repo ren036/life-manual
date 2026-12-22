@@ -29,5 +29,13 @@ async function compressImage(file: File): Promise<File> {
     : new File([blob], file.name, { type, lastModified: file.lastModified });
 }
 export async function optimizeAttachments(files: File[]): Promise<File[]> {
-  return Promise.all(files.map((file) => compressImage(file).catch(() => file)));
+  const optimized: File[] = [];
+  for (let i = 0; i < files.length; i += 2) {
+    optimized.push(
+      ...(await Promise.all(
+        files.slice(i, i + 2).map((file) => compressImage(file).catch(() => file)),
+      )),
+    );
+  }
+  return optimized;
 }
