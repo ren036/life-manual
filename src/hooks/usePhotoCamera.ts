@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { frameCrop } from '../photoGuides';
+import { frameCrop, type PhotoRatio } from '../photoGuides';
 
 type Facing = 'user' | 'environment';
 type Status = 'starting' | 'ready' | 'error';
@@ -80,11 +80,11 @@ export function usePhotoCamera() {
     };
   }, [facing, attempt]);
 
-  async function capture() {
+  async function capture(ratio: PhotoRatio) {
     const player = video.current;
     if (status !== 'ready' || !player?.videoWidth || !player.videoHeight || player.readyState < 2)
       throw new Error('Camera not ready');
-    const { x, y, w, h } = frameCrop(player.videoWidth, player.videoHeight);
+    const { x, y, w, h } = frameCrop(player.videoWidth, player.videoHeight, ratio);
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(w);
     canvas.height = Math.round(h);
@@ -98,6 +98,7 @@ export function usePhotoCamera() {
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, 'image/jpeg', 0.94),
     );
+    canvas.width = canvas.height = 0;
     if (!blob) throw new Error('Encoding failed');
     const now = new Date();
     const time = [now.getHours(), now.getMinutes(), now.getSeconds()]

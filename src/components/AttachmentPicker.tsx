@@ -1,3 +1,5 @@
+import { LocalPreview } from './LocalPreview';
+import { ScanPages } from './ScanPages';
 import { formatBytes } from '../storage/usage';
 import {
   ActionIcon,
@@ -7,7 +9,6 @@ import {
   Center,
   FileButton,
   Group,
-  Image,
   Paper,
   Select,
   SimpleGrid,
@@ -22,18 +23,10 @@ import { getAttachmentFiles } from '../storage/database';
 import { AttachmentPreview } from './AttachmentPreview';
 import { ImageCropDialog } from './ImageCropDialog';
 import type { DraftAttachment } from '../types';
-export function LocalPreview({ file }: { file: File }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    const value = URL.createObjectURL(file);
-    setUrl(value);
-    return () => URL.revokeObjectURL(value);
-  }, [file]);
-  return <Image src={url || undefined} alt={file.name} w="100%" h="100%" fit="cover" />;
-}
 const PhotoSession = lazy(async () => ({ default: (await import('./PhotoSession')).PhotoSession }));
 export function AttachmentPicker({
   files,
+  scanTitle,
   onChange,
   label,
   imagesOnly = false,
@@ -49,6 +42,7 @@ export function AttachmentPicker({
   onBusyChange,
 }: {
   files: DraftAttachment[];
+  scanTitle?: string;
   onChange: (files: DraftAttachment[]) => void;
   label: string;
   imagesOnly?: boolean;
@@ -86,7 +80,9 @@ export function AttachmentPicker({
       activeRef.current = false;
     };
   }, []);
-  const busy = processing || !!cropping;
+  const [scanning, setScanning] = useState(false);
+  const images = scanTitle === undefined ? [] : files.filter((f) => f.type.startsWith('image/'));
+  const busy = processing || !!cropping || scanning;
   const busyCallback = useRef(onBusyChange);
   busyCallback.current = onBusyChange;
   useEffect(() => {
@@ -94,11 +90,21 @@ export function AttachmentPicker({
     return () => busyCallback.current?.(false);
   }, [busy]);
 
+  function documentFile(file: File) {
+    // Some file providers supply an empty MIME type for local photos.
+    if (scanTitle === undefined || file.type) return file;
+    const extension = file.name.match(/\.(jpe?g|png|webp|heic|heif|avif|gif)$/i)?.[1].toLowerCase();
+    if (!extension) return file;
+    return new File([file], file.name, {
+      type: 'image/' + (extension === 'jpg' ? 'jpeg' : extension),
+      lastModified: file.lastModified,
+    });
+  }
   async function append(selected: File[]) {
     processingRef.current = true;
     setProcessing(true);
     try {
-      const optimized = original ? selected : await optimizeAttachments(selected);
+      const optimized = original ? selected.map(documentFile) : await optimizeAttachments(selected);
       if (!activeRef.current) return;
       onChange([
         ...filesRef.current,
@@ -214,12 +220,37 @@ export function AttachmentPicker({
                 variant="default"
                 leftSection={<Camera size={18} />}
               >
-                {imagesOnly ? '拍照' : '拍照扫描'}
+                {imagesOnly ? '拍照' : images.length ? '继续扫描' : '拍照扫描'}
               </Button>
             )}
           </FileButton>
         )}
       </Group>
+      {images.length > 0 && (
+        <Button
+          type="button"
+          variant="light"
+          disabled={busy}
+          leftSection={<Scan size={17} />}
+          onClick={() => setScanning(true)}
+        >
+          整理扫描件 · 合成 PDF
+        </Button>
+      )}
+      {scanning && (
+        <ScanPages
+          images={images}
+          title={scanTitle ?? ''}
+          onClose={() => setScanning(false)}
+          onAdd={(file) => {
+            onChange([
+              ...filesRef.current,
+              { id: crypto.randomUUID(), file, name: file.name, type: file.type },
+            ]);
+            setScanning(false);
+          }}
+        />
+      )}
       {imagesOnly && enableCamera && (
         <Button
           variant="light"

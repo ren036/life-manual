@@ -3,7 +3,7 @@ import { CalendarDays, History, Images, Shuffle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Drawer } from './BackLayers';
 import type { NoteEntry } from '../types';
-import { journalLabel, journalMonths, journalMatch } from '../journal';
+import { journalLabel, journalMonths, journalMatch, noteDay, compareNotes } from '../journal';
 import { AttachmentPreview } from './AttachmentPreview';
 
 export function JournalReview({
@@ -20,7 +20,10 @@ export function JournalReview({
   const [open, setOpen] = useState(false);
   const months = useMemo(() => (open ? journalMonths(notes) : []), [open, notes]);
   const memorable = notes.filter((note) => journalMatch(note, 'anniversary', today));
-  const photos = notes.filter((note) => note.photos?.length);
+  const photos = useMemo(
+    () => notes.filter((note) => note.photos?.length).sort(compareNotes),
+    [notes],
+  );
   const select = (filter: string) => {
     setOpen(false);
     onFilter(filter);
@@ -31,10 +34,15 @@ export function JournalReview({
   };
   return (
     <>
-      <button className="review-link" type="button" onClick={() => setOpen(true)}>
+      <button
+        className="journal-review"
+        aria-label="随记回顾"
+        type="button"
+        onClick={() => setOpen(true)}
+      >
         <History size={18} />
-        随记回顾
-        {memorable.length > 0 && <span>往年今天 · {memorable.length} 篇</span>}
+        回顾
+        {memorable.length > 0 && <i aria-label="有往年今天的随记" />}
       </button>
       {open && (
         <Drawer
@@ -76,7 +84,7 @@ export function JournalReview({
                     key={note.id}
                     onClick={() => read(note)}
                   >
-                    <time>{new Date(note.createdAt).getFullYear()} 年</time>
+                    <time>{noteDay(note).slice(0, 4)} 年</time>
                     <span>{note.title}</span>
                   </button>
                 ))}

@@ -1,8 +1,11 @@
+import { DocumentFolders, useRecentDocuments } from '../components/DocumentCabinet';
+import { folderFor, folders, inCabinet } from '../documentCabinet';
 import { RecentSearches, useRecentSearches } from '../components/RecentSearches';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { toggleFilter } from '../filters';
-import { JournalReview } from '../components/JournalReview';
-import { journalLabel, journalMatch } from '../journal';
+import { JournalTools, QuickNote } from '../components/JournalTools';
+import { JournalFeed } from '../components/JournalFeed';
+import { journalLabel, journalMatch, compareNotes, type NoteStart } from '../journal';
 import { Drawer } from '../components/BackLayers';
 import { RecipeIdeas, type SaveIdea } from '../components/RecipeIdeas';
 import { RecipePicker } from '../components/RecipePicker';
@@ -12,6 +15,7 @@ import {
   FolderPlus,
   PenLine,
   ChevronRight,
+  ChevronDown,
   Check,
   Plus,
   Search,
@@ -41,7 +45,7 @@ import {
   type SearchFocus,
   type LibraryRecord,
 } from '../library';
-import type { AppData } from '../types';
+import type { AppData, NoteEntry } from '../types';
 
 const collections = {
   all: {
@@ -63,7 +67,7 @@ const collections = {
   },
   note: {
     title: '我的随记',
-    search: '搜索随记',
+    search: '搜索随记、地点或标签',
     empty: '暂无随记',
     add: '写随记',
   },
@@ -79,13 +83,21 @@ function filterOptions(kind: Kind, records: LibraryRecord[]): Option[] {
     options.set('special:cooked', '做过');
     options.set('special:uncooked', '没做过');
   }
+  if (kind === 'document') {
+    options.set('recent-docs', '最近查看');
+    options.set('pinned', '已置顶');
+  }
   if (kind === 'all' || kind === 'document') {
     options.set('saved', kind === 'all' ? '重要与收藏' : '重要资料');
     options.set('week', '7 天内到期');
     options.set('expiring', '30 天内到期');
     options.set('expired', '已过期');
   }
-  if (kind === 'note') options.set('photos', '有照片的随记');
+  if (kind === 'note') {
+    options.set('starred', '收藏');
+    options.set('photos', '有照片的随记');
+    options.set('voice', '有录音的随记');
+  }
   const categories = new Map<string, string>();
   const tags = new Map<string, string>();
   for (const record of records) {
@@ -93,8 +105,9 @@ function filterOptions(kind: Kind, records: LibraryRecord[]): Option[] {
       categories.set('mood:' + record.item.mood, '心情 · ' + record.item.mood);
     } else {
       categories.set('category:' + record.item.category, record.item.category);
-      for (const tag of record.item.tags || []) tags.set('tag:' + tag, '#' + tag);
+      if (record.kind === 'document' && record.item.masked) continue;
     }
+    for (const tag of record.item.tags || []) tags.set('tag:' + tag, '#' + tag);
   }
   return [...options, ...categories, ...tags].map(([value, label]) => ({ value, label }));
 }
@@ -105,6 +118,8 @@ function matchesFilter(record: LibraryRecord, filter: string, today: string) {
   switch (filter) {
     case 'all':
       return true;
+    case 'pinned':
+      return record.kind === 'document' && !!record.item.pinned;
     case 'saved':
       return record.kind === 'document'
         ? record.item.important
@@ -123,9 +138,13 @@ function matchesFilter(record: LibraryRecord, filter: string, today: string) {
     default:
       if (filter.startsWith('mood:'))
         return record.kind === 'note' && record.item.mood === filter.slice(5);
+      if (filter.startsWith('cabinet:'))
+        return record.kind === 'document' && folderFor(record.item) === filter.slice(8);
+      if (record.kind === 'document' && record.item.masked && filter.startsWith('tag:'))
+        return false;
       if (filter.startsWith('category:'))
         return record.kind !== 'note' && record.item.category === filter.slice(9);
-      return record.kind !== 'note' && record.item.tags?.includes(filter.slice(4));
+      return filter.startsWith('tag:') && record.item.tags?.includes(filter.slice(4));
   }
 }
 
@@ -134,7 +153,9 @@ interface Props {
   today: string;
   data: Pick<AppData, 'recipes' | 'documents' | 'notes'>;
   onOpen: (record: LibraryRecord, search?: SearchFocus) => void;
-  onAdd: (kind: Kind) => void;
+  onAdd: (kind: Kind, category?: string) => void;
+  onNewNote: (start: NoteStart) => void;
+  onStarNote: (note: NoteEntry) => Promise<void>;
 }
 
 function collectionSummary(kind: Kind, data: Props['data']) {
@@ -154,13 +175,26 @@ function collectionSummary(kind: Kind, data: Props['data']) {
   }
 }
 
-export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
+export function RecordsPage({
+  data,
+  today,
+  onOpen,
+  onAdd,
+  onSaveIdea,
+  onNewNote,
+  onStarNote,
+}: Props) {
   const history = useRecentSearches('records');
   const [params] = useSearchParams();
-  const weekCount = data.documents.filter((doc) => dueSoon(doc.expiryDate, today)).length;
+  const { recent, clear: clearRecent } = useRecentDocuments();
+  const cabinet = useMemo(
+    () => data.documents.filter((d) => inCabinet(d, [], '')),
+    [data.documents],
+  );
+  const weekCount = cabinet.filter((doc) => dueSoon(doc.expiryDate, today)).length;
   const expiringCount = useMemo(
-    () => data.documents.filter((doc) => expiryGroup(doc.expiryDate, today) === 'expiring').length,
-    [data.documents, today],
+    () => cabinet.filter((doc) => expiryGroup(doc.expiryDate, today) === 'expiring').length,
+    [cabinet, today],
   );
   const { key: locationKey } = useLocation();
   const requested = params.get('type');
@@ -201,6 +235,15 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
 
   const query = queries[kind] ?? '';
   const active = useMemo(() => filters[filterKey] ?? [], [filters, filterKey]);
+  const category =
+    kind === 'document'
+      ? active.find((v) => /^(cabinet|category):/.test(v))?.replace(/^[^:]+:/, '')
+      : undefined;
+  const entryDate =
+    kind === 'note' ? active.find((v) => v.startsWith('day:'))?.slice(4) : undefined;
+  const album = kind === 'note' && active.includes('photos');
+  const visibleFilters = album ? active.filter((v) => v !== 'photos') : active;
+  const byRecent = active.includes('recent-docs');
   const byExpiry = active.some((v) => v === 'week' || v === 'expiring');
   const selected = (v: string) => (v === 'all' ? !active.length : active.includes(v));
   const limit = limits[kind] ?? 40;
@@ -258,23 +301,30 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
     [records, searching],
   );
   const filterLabel = (v: string) =>
-    journalLabel(v) ?? options.find((o) => o.value === v)?.label ?? v.split(':').slice(1).join(':');
+    folders.find(([name]) => v === 'cabinet:' + name)?.[1] ??
+    journalLabel(v) ??
+    options.find((o) => o.value === v)?.label ??
+    v.split(':').slice(1).join(':');
   const activeFilter = active.map(filterLabel).join('、');
   const quickOptions = options
     .filter(
       (option) =>
-        ['all', 'saved', 'expiring', 'expired'].includes(option.value) ||
+        ['all', 'recent-docs', 'starred', 'voice', 'saved', 'expiring', 'expired'].includes(
+          option.value,
+        ) ||
         option.value.startsWith('special:') ||
-        option.value.startsWith('mood:'),
+        (kind !== 'note' && option.value.startsWith('mood:')),
     )
     .map((option) => ({
       ...option,
       label:
-        option.value === 'expiring'
-          ? '即将到期'
-          : option.value === 'saved' && type === 'document'
-            ? '重要'
-            : option.label.replace(/^心情 · /, ''),
+        option.value === 'voice'
+          ? '录音'
+          : option.value === 'expiring'
+            ? '即将到期'
+            : option.value === 'saved' && type === 'document'
+              ? '重要'
+              : option.label.replace(/^心情 · /, ''),
     }));
   const matchingOptions = options.filter((option) =>
     option.label.toLowerCase().includes(filterQuery.trim().toLowerCase()),
@@ -285,27 +335,49 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
       records
         .filter(
           (record, i) =>
-            active.every((v) => matchesFilter(record, v, today)) &&
+            (kind !== 'document' ||
+              record.kind !== 'document' ||
+              inCabinet(record.item, active, query)) &&
+            active.every((v) =>
+              v === 'recent-docs'
+                ? recent.includes(record.item.id)
+                : matchesFilter(record, v, today),
+            ) &&
             terms.every((term) => index[i].includes(term)),
         )
-        .sort((a, b) =>
-          byExpiry && a.kind === 'document' && b.kind === 'document'
+        .sort((a, b) => {
+          if (kind === 'note' && a.kind === 'note' && b.kind === 'note' && sort === 'recent')
+            return compareNotes(a.item, b.item);
+          if (byRecent) return recent.indexOf(a.item.id) - recent.indexOf(b.item.id);
+          if (
+            kind === 'document' &&
+            !byExpiry &&
+            sort === 'recent' &&
+            a.kind === 'document' &&
+            b.kind === 'document'
+          ) {
+            const pin = Number(!!b.item.pinned) - Number(!!a.item.pinned);
+            if (pin) return pin;
+          }
+          return byExpiry && a.kind === 'document' && b.kind === 'document'
             ? (a.item.expiryDate ?? '').localeCompare(b.item.expiryDate ?? '')
             : sort === 'name'
               ? a.item.title.localeCompare(b.item.title, 'zh-CN')
-              : b.item.createdAt - a.item.createdAt,
-        ),
-    [records, index, query, sort, active, today, byExpiry],
+              : b.item.createdAt - a.item.createdAt;
+        }),
+    [records, index, query, sort, active, today, byExpiry, kind, byRecent, recent],
   );
   const FirstIcon = kind === 'note' ? PenLine : FolderPlus;
-  const emptyCollection = !records.length && !narrowed;
+  const emptyCollection = !shown.length && !narrowed;
   const selectedRecipes = data.recipes.filter((recipe) => selectedIds.includes(recipe.id));
 
   return (
     <div className="records-page" data-collection={kind}>
       <div className="book-cover" data-illustrated={(!global && !selecting) || undefined}>
         <PageHeading
-          description={selecting ? undefined : collectionSummary(kind, data)}
+          description={
+            selecting ? undefined : collectionSummary(kind, { ...data, documents: cabinet })
+          }
           title={selecting ? '选菜买菜' : collection.title}
           count={global ? shown.length : undefined}
           unit={{ recipe: '道', document: '份', note: '篇', all: '条' }[kind]}
@@ -334,10 +406,13 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
                     className="library-add"
                     size="sm"
                     leftSection={<Plus size={17} aria-hidden="true" />}
-                    onClick={() => onAdd(kind)}
+                    onClick={() =>
+                      kind === 'note' ? onNewNote({ date: entryDate }) : onAdd(kind, category)
+                    }
                   >
-                    {collection.add}
+                    {entryDate ? '补记这天' : collection.add}
                   </Button>
+                  {kind === 'note' && <QuickNote date={entryDate} onStart={onNewNote} />}
                 </div>
               )
             )
@@ -373,18 +448,21 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
         </button>
       )}
       {kind === 'note' && data.notes.length > 0 && (
-        <JournalReview
+        <JournalTools
           notes={data.notes}
+          active={active}
           today={today}
-          onFilter={(value) => {
-            setQuery('');
-            if (!active.includes(value)) setFilter(value);
-          }}
           onOpen={(item) => onOpen({ kind: 'note', item })}
+          onWrite={(date) => onNewNote({ date })}
+          onSelect={(values, clearSearch) => {
+            if (clearSearch) setQuery('');
+            setFilters((current) => ({ ...current, [filterKey]: values }));
+            setLimit(40);
+          }}
         />
       )}
       <div className="library-browser">
-        {(!emptyCollection || kind === 'all') && (
+        {(!emptyCollection || kind === 'all' || kind === 'document') && (
           <>
             <div className="library-controls">
               <TextInput
@@ -435,6 +513,9 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
                 <span>筛选与排序</span>
               </button>
             </div>
+            {kind === 'document' && (
+              <DocumentFolders items={data.documents} active={active} onSelect={setFilter} />
+            )}
             {global && !searching && <RecentSearches history={history} onPick={setQuery} />}
             {global && (
               <div className="library-tabs scope-tabs" role="group" aria-label="记录类型">
@@ -460,13 +541,44 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
                     <button
                       type="button"
                       key={option.value}
-                      aria-pressed={selected(option.value)}
-                      onClick={() => setFilter(option.value)}
+                      aria-pressed={
+                        option.value === 'all' ? !visibleFilters.length : selected(option.value)
+                      }
+                      onClick={() => {
+                        if (album && option.value === 'all') {
+                          setFilters((current) => ({ ...current, [filterKey]: ['photos'] }));
+                          setLimit(40);
+                        } else setFilter(option.value);
+                      }}
                     >
                       {option.value === 'all' ? (global ? '不限' : '全部') : option.label}
                     </button>
                   ))}
                 </div>
+                {kind === 'note' && (
+                  <label className="journal-mood-filter">
+                    <select
+                      className="journal-choose-mood"
+                      aria-label="按心情筛选"
+                      value={active.find((v) => v.startsWith('mood:')) ?? ''}
+                      onChange={(event) => {
+                        const value =
+                          event.currentTarget.value || active.find((v) => v.startsWith('mood:'));
+                        if (value) setFilter(value);
+                      }}
+                    >
+                      <option value="">全部心情</option>
+                      {options
+                        .filter((o) => o.value.startsWith('mood:'))
+                        .map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.value.slice(5)}
+                          </option>
+                        ))}
+                    </select>
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </label>
+                )}
                 {kind === 'recipe' && records.length > 0 && !selecting && (
                   <button className="pick-recipe" type="button" onClick={() => setPicking(true)}>
                     <Shuffle size={15} />
@@ -492,9 +604,20 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
             }}
           />
         )}
-        {active.length > 0 && (
+        {visibleFilters.length > 0 && (
           <div className="library-active-filter">
-            {active.map((v) => (
+            {byRecent && recent.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearRecent();
+                  setFilter('recent-docs');
+                }}
+              >
+                清空查看记录
+              </button>
+            )}
+            {visibleFilters.map((v) => (
               <button
                 key={v}
                 type="button"
@@ -511,7 +634,7 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
           <span>
             {narrowed
               ? `找到 ${shown.length} 条记录`
-              : `共 ${records.length} ${kind === 'recipe' ? '道菜谱' : kind === 'note' ? '篇随记' : kind === 'document' ? '份资料' : '条记录'}`}
+              : `共 ${shown.length} ${kind === 'recipe' ? '道菜谱' : kind === 'note' ? '篇随记' : kind === 'document' ? '份资料' : '条记录'}`}
           </span>
         </div>
         {emptyCollection && kind !== 'all' ? (
@@ -519,7 +642,7 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
             <button
               type="button"
               className="collection-empty first-record"
-              onClick={() => onAdd(kind)}
+              onClick={() => onAdd(kind, category)}
             >
               <FirstIcon size={49} aria-hidden="true" />
               <span>
@@ -530,7 +653,20 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
             </button>
           )
         ) : shown.length > 0 ? (
-          kind === 'recipe' ? (
+          kind === 'note' ? (
+            <JournalFeed
+              notes={shown
+                .slice(0, limit)
+                .flatMap((record) => (record.kind === 'note' ? [record.item] : []))}
+              today={today}
+              album={album}
+              terms={terms}
+              onOpen={(item) => chooseRecord({ kind: 'note', item })}
+              onStar={onStarNote}
+              onTag={(tag) => setFilter('tag:' + tag)}
+              chronological={sort === 'recent'}
+            />
+          ) : kind === 'recipe' ? (
             <div className="recipe-list">
               {shown
                 .slice(0, limit)
@@ -570,7 +706,21 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
             ) : (
               <LibraryIllustration kind="all" />
             )}
-            <h2>{narrowed ? '没有匹配的记录' : collection.empty}</h2>
+            <h2>
+              {album && !searching && active.length === 1
+                ? '还没有照片随记'
+                : byRecent && !recent.length
+                  ? '暂无查看记录'
+                  : narrowed
+                    ? '没有匹配的记录'
+                    : collection.empty}
+            </h2>
+            {album && !searching && (
+              <Button onClick={() => onNewNote({ date: entryDate })}>写照片随记</Button>
+            )}
+            {category && !searching && (
+              <Button onClick={() => onAdd('document', category)}>存入{category}</Button>
+            )}
             {narrowed ? (
               <Button
                 variant="subtle"
@@ -676,12 +826,23 @@ export function RecordsPage({ data, today, onOpen, onAdd, onSaveIdea }: Props) {
         closeButtonProps={{ size: 44, 'aria-label': '关闭筛选与排序' }}
       >
         <div className="library-filter-panel">
-          {byExpiry ? (
+          {byRecent ? (
+            <span>按本机查看顺序显示最近 10 份资料</span>
+          ) : byExpiry ? (
             <span>即将到期的资料按到期日从近到远排列</span>
           ) : (
             <Radio.Group label="排序" value={sort} onChange={(value) => setSort(value as Sort)}>
               <div className="library-sort-options">
-                <Radio value="recent" label="最近添加" />
+                <Radio
+                  value="recent"
+                  label={
+                    kind === 'document'
+                      ? '置顶优先，最近添加在前'
+                      : kind === 'note'
+                        ? '按随记日期'
+                        : '最近添加'
+                  }
+                />
                 <Radio value="name" label="按名称排列" />
               </div>
             </Radio.Group>

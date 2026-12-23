@@ -1,3 +1,4 @@
+import { usePhotoPlan } from '../hooks/usePhotoPlan';
 import { useState } from 'react';
 import { CloudDownload, Trash2 } from 'lucide-react';
 import { Button, Group, Stack, Text, Progress } from '@mantine/core';
@@ -16,6 +17,9 @@ const packs = scenes.map((name) => ({
 export function PhotoCache() {
   const [open, setOpen] = useState(false);
   const { favorites } = usePhotoFavorites();
+  const { items } = usePhotoPlan();
+  const planned = new Set(items.filter((item) => !item.done).map((item) => item.id));
+  const pending = open && planned.size ? photographs.filter((photo) => planned.has(photo.id)) : [];
   const { online, ready, cached, active, removing, message } = useGalleryDownloads();
   return (
     <>
@@ -51,73 +55,75 @@ export function PhotoCache() {
               {message}
             </Text>
           )}
-          {[...(favorites.length ? [{ name: '我的收藏', photos: favorites }] : []), ...packs].map(
-            ({ name, photos }) => {
-              const missing = photos.filter((p) => !cached.has(p.id));
-              const count = photos.length - missing.length;
-              const size = (photos.reduce((sum, p) => sum + p.bytes!, 0) / 1048576).toFixed(1);
-              return (
-                <div key={name}>
-                  <Group justify="space-between" wrap="nowrap" gap={5}>
-                    <div>
-                      <Text size="sm" fw={600}>
-                        {name}
+          {[
+            ...(pending.length ? [{ name: '想拍清单', photos: pending }] : []),
+            ...(favorites.length ? [{ name: '我的收藏', photos: favorites }] : []),
+            ...packs,
+          ].map(({ name, photos }) => {
+            const missing = photos.filter((p) => !cached.has(p.id));
+            const count = photos.length - missing.length;
+            const size = (photos.reduce((sum, p) => sum + p.bytes!, 0) / 1048576).toFixed(1);
+            return (
+              <div key={name}>
+                <Group justify="space-between" wrap="nowrap" gap={5}>
+                  <div>
+                    <Text size="sm" fw={600}>
+                      {name}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {count} / {photos.length} 张 · {size} MiB
+                    </Text>
+                  </div>
+                  <Group gap={4} wrap="nowrap">
+                    {!!count && name !== '我的收藏' && name !== '想拍清单' && !active && (
+                      <Button
+                        size="compact-sm"
+                        mih={40}
+                        color="gray"
+                        variant="subtle"
+                        aria-label={'移除' + name + '离线包'}
+                        onClick={() => void transfer(name, photos, true)}
+                      >
+                        <Trash2 size={17} />
+                      </Button>
+                    )}
+                    {active === name ? (
+                      <Button
+                        size="compact-sm"
+                        mih={40}
+                        variant="light"
+                        disabled={removing}
+                        onClick={pauseDownload}
+                      >
+                        {removing ? '移除中' : '暂停'}
+                      </Button>
+                    ) : missing.length ? (
+                      <Button
+                        size="compact-sm"
+                        mih={40}
+                        variant="light"
+                        disabled={!!active || !ready || !online}
+                        aria-label={(count ? '继续下载' : '下载') + name}
+                        onClick={() => void transfer(name, photos)}
+                      >
+                        {count ? '继续' : '下载'}
+                      </Button>
+                    ) : (
+                      <Text size="sm" c="teal">
+                        已下载
                       </Text>
-                      <Text size="xs" c="dimmed">
-                        {count} / {photos.length} 张 · {size} MiB
-                      </Text>
-                    </div>
-                    <Group gap={4} wrap="nowrap">
-                      {!!count && name !== '我的收藏' && !active && (
-                        <Button
-                          size="compact-sm"
-                          mih={40}
-                          color="gray"
-                          variant="subtle"
-                          aria-label={'移除' + name + '离线包'}
-                          onClick={() => void transfer(name, photos, true)}
-                        >
-                          <Trash2 size={17} />
-                        </Button>
-                      )}
-                      {active === name ? (
-                        <Button
-                          size="compact-sm"
-                          mih={40}
-                          variant="light"
-                          disabled={removing}
-                          onClick={pauseDownload}
-                        >
-                          {removing ? '移除中' : '暂停'}
-                        </Button>
-                      ) : missing.length ? (
-                        <Button
-                          size="compact-sm"
-                          mih={40}
-                          variant="light"
-                          disabled={!!active || !ready || !online}
-                          aria-label={(count ? '继续下载' : '下载') + name}
-                          onClick={() => void transfer(name, photos)}
-                        >
-                          {count ? '继续' : '下载'}
-                        </Button>
-                      ) : (
-                        <Text size="sm" c="teal">
-                          已下载
-                        </Text>
-                      )}
-                    </Group>
+                    )}
                   </Group>
-                  <Progress
-                    mt={6}
-                    size={4}
-                    value={(count / photos.length) * 100}
-                    aria-label={name + '离线进度'}
-                  />
-                </div>
-              );
-            },
-          )}
+                </Group>
+                <Progress
+                  mt={6}
+                  size={4}
+                  value={(count / photos.length) * 100}
+                  aria-label={name + '离线进度'}
+                />
+              </div>
+            );
+          })}
         </Stack>
       </Drawer>
     </>

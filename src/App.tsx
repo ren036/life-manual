@@ -1,3 +1,4 @@
+import { HiddenDocument, useDocumentView } from './components/DocumentCabinet';
 import { AttachmentGallery } from './components/AttachmentViewer';
 import { galleryPhotos } from './attachments';
 import { dueSoon, localDateKey } from './dueDates';
@@ -16,7 +17,7 @@ import {
   useMantineColorScheme,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { ArrowLeft, Pencil } from 'lucide-react';
+import { ArrowLeft, Pencil, EyeOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { matchPath, Navigate, useLocation, useNavigate, useRoutes } from 'react-router';
 import { AddRecordSheet } from './components/AddRecordSheet';
@@ -173,9 +174,12 @@ export default function App() {
     addCookingRecord,
     cookedToday,
     toggleFavorite,
+    toggleNoteFavorite,
   } = useEditor(data, openRecord, (note) => {
     const id = notifications.show({
       ...noticeStyle,
+      id: 'journal-saved',
+      autoClose: 3200,
       message: (
         <Group justify="space-between" wrap="nowrap">
           <Text size="sm">随记已保存</Text>
@@ -193,6 +197,9 @@ export default function App() {
       ),
     });
   });
+  useEffect(() => {
+    if (editor?.kind === 'note' || isDetail) notifications.hide('journal-saved');
+  }, [editor?.kind, isDetail]);
   const { removeRecord, removeCookingRecord } = useDeleteActions(data, (next) => {
     if (location.state?.returnTo) navigate(-1);
     else
@@ -274,6 +281,8 @@ export default function App() {
           routeId(location.pathname.startsWith('/recipes/') ? '/recipes/' : '/documents/'),
       )
     : undefined;
+  const currentDoc = detailItem && 'important' in detailItem ? detailItem : undefined;
+  const { hidden, setRevealed } = useDocumentView(currentDoc, location.key);
   const noteItem = noteMatch?.params.id
     ? notes.find((item) => item.id === routeId('/notes/'))
     : undefined;
@@ -283,8 +292,8 @@ export default function App() {
       record.item.id,
       search,
     );
-  function addRecord(kind: string) {
-    if (kind === 'document') startAdd('documents');
+  function addRecord(kind: string, category?: string) {
+    if (kind === 'document') startAdd('documents', category);
     else if (kind === 'recipe') startAdd('recipes');
     else startNote();
   }
@@ -329,6 +338,17 @@ export default function App() {
         return true;
       }}
       today={today}
+      onPin={async (item) => {
+        const next = { ...item, pinned: !item.pinned };
+        try {
+          await updateRecord(next, item, []);
+          data.saved(next);
+          toast(next.pinned ? '资料已置顶' : '已取消置顶');
+        } catch (error) {
+          if (error instanceof EditConflict) await data.refresh();
+          toast('置顶状态未更新，请核对资料后重试');
+        }
+      }}
       onRenew={async (item, expiryDate) => {
         const next = { ...item, expiryDate };
         try {
@@ -376,6 +396,8 @@ export default function App() {
           data={recordData}
           onOpen={onOpenLibrary}
           onAdd={addRecord}
+          onNewNote={(start) => startNote(undefined, start)}
+          onStarNote={toggleNoteFavorite}
         />
       ),
     },
@@ -384,6 +406,7 @@ export default function App() {
       element: (
         <Suspense fallback={<div role="status">正在打开摄影灵感库…</div>}>
           <PhotoPage
+            onJournal={(file) => startNote(undefined, { photos: [file] })}
             epoch={data.epoch}
             onSaved={data.saved}
             onManage={(id) => openRecord('documents', id)}
@@ -419,7 +442,7 @@ export default function App() {
     {
       path: '/notes/:id',
       element: noteItem ? (
-        <NoteDetailPage note={noteItem} />
+        <NoteDetailPage note={noteItem} onStar={toggleNoteFavorite} />
       ) : (
         <div className="empty-library">
           <h2>没有找到这条随记</h2>
@@ -475,6 +498,16 @@ export default function App() {
                   </span>
                 </div>
                 <div>
+                  {currentDoc?.masked && !hidden && (
+                    <ActionIcon
+                      size={44}
+                      variant="subtle"
+                      aria-label="隐藏内容"
+                      onClick={() => setRevealed(false)}
+                    >
+                      <EyeOff size={19} />
+                    </ActionIcon>
+                  )}
                   <Button
                     variant="subtle"
                     color="gray"
@@ -482,14 +515,14 @@ export default function App() {
                     leftSection={<Pencil size={15} />}
                     mih={44}
                     onClick={editDetail}
-                    disabled={!detailItem && !noteItem}
+                    disabled={hidden || (!detailItem && !noteItem)}
                   >
                     编辑
                   </Button>
                   <RecordActionsMenu
                     title={detailItem?.title || noteItem?.title || '记录'}
                     onDelete={deleteDetail}
-                    disabled={!detailItem && !noteItem}
+                    disabled={hidden || (!detailItem && !noteItem)}
                   />
                 </div>
               </div>
@@ -511,6 +544,8 @@ export default function App() {
                 <p>请重试，或检查浏览器的存储权限与可用空间。请勿清除站点数据。</p>
                 <Button onClick={data.retry}>重新读取</Button>
               </section>
+            ) : hidden && currentDoc ? (
+              <HiddenDocument title={currentDoc.title} onShow={() => setRevealed(true)} />
             ) : isDetail ? (
               <AttachmentGallery
                 key={location.key}
@@ -526,12 +561,14 @@ export default function App() {
           </main>
         </div>
         <NoteSheet
+          start={editor?.kind === 'note' ? editor.start : undefined}
           open={editor?.kind === 'note'}
           initialNote={editor?.kind === 'note' ? editor.item : undefined}
           onClose={closeEditor}
           onSave={saveNote}
         />
         <AddRecordSheet
+          initialCategory={editor?.kind === 'record' ? editor.initialCategory : undefined}
           initialItem={editor?.kind === 'record' ? editor.item : undefined}
           open={editor?.kind === 'record'}
           mode={editor?.kind === 'record' ? editor.mode : 'recipes'}

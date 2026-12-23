@@ -1,3 +1,4 @@
+import { validWarranty } from '../documentCabinet';
 import { announceChange } from './changes';
 import { backupBlob, decodeFiles, encodeFile, type Progress, type SourceFile } from './backupFiles';
 import { summarizeUsage } from './usage';
@@ -10,7 +11,7 @@ import {
 } from './backupPlan';
 import { attachmentIds, allAttachments, noteAttachments } from '../attachments';
 import { checkCurrent, EditConflict, signature } from './revisions';
-import { validTimestamp } from '../dueDates';
+import { validTimestamp, daysFromDate } from '../dueDates';
 import { isTrashExpired } from '../dataSafety';
 import type {
   AppData,
@@ -692,6 +693,9 @@ function isDocument(value: unknown): value is DocumentItem {
     typeof value.description === 'string' &&
     typeof value.category === 'string' &&
     typeof value.important === 'boolean' &&
+    isOptionalBoolean(value.pinned) &&
+    isOptionalBoolean(value.masked) &&
+    validWarranty(value.warranty) &&
     typeof value.date === 'string' &&
     typeof value.createdAt === 'number' &&
     Number.isFinite(value.createdAt) &&
@@ -757,6 +761,12 @@ function isNote(value: unknown): value is NoteEntry {
     typeof value.title === 'string' &&
     typeof value.content === 'string' &&
     ['开心', '平静', '低落', '焦虑', '生气'].includes(String(value.mood)) &&
+    (value.entryDate === undefined ||
+      (typeof value.entryDate === 'string' && daysFromDate(value.entryDate) !== undefined)) &&
+    isOptionalString(value.place) &&
+    isOptionalString(value.weather) &&
+    isOptionalBoolean(value.favorite) &&
+    (value.tags === undefined || isStringArray(value.tags)) &&
     (value.audio === undefined ||
       (isObject(value.audio) &&
         isAttachment(value.audio) &&

@@ -119,7 +119,9 @@ export const presets = templates.map((guide): PhotoGuide => ({
 export const referenceCategory = '拍照参考';
 export function referenceGuides(documents: DocumentItem[]): PhotoGuide[] {
   return documents
-    .filter((doc) => doc.category === referenceCategory && doc.deletedAt === undefined)
+    .filter(
+      (doc) => doc.category === referenceCategory && !doc.masked && doc.deletedAt === undefined,
+    )
     .flatMap((doc) =>
       recordAttachments(doc)
         .filter((file) => file.type.startsWith('image/'))
@@ -138,9 +140,12 @@ export function referenceGuides(documents: DocumentItem[]): PhotoGuide[] {
     );
 }
 
-// Match object-fit: cover in the 3:4 viewfinder, without any guide layers.
-export function frameCrop(width: number, height: number) {
-  const w = Math.min(width, (height * 3) / 4);
-  const h = (w * 4) / 3;
+export const photoRatios = { '3:4': 3 / 4, '1:1': 1, '4:3': 4 / 3 } as const;
+export type PhotoRatio = keyof typeof photoRatios;
+// Match object-fit: cover in the selected viewfinder, without guide layers.
+export function frameCrop(width: number, height: number, ratio: PhotoRatio = '3:4') {
+  const aspect = photoRatios[ratio];
+  const w = Math.min(width, height * aspect);
+  const h = w / aspect;
   return { x: (width - w) / 2, y: (height - h) / 2, w, h };
 }

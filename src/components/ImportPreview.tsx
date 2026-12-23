@@ -8,6 +8,7 @@ import {
   previewMerge,
   prepareTrash,
   conflictChanges,
+  privateConflict,
 } from '../storage/backupPlan';
 
 const decisions = [
@@ -16,7 +17,8 @@ const decisions = [
   { value: 'both', label: '同时保留' },
 ];
 
-function summary(item: BackupItem) {
+function summary(item: BackupItem, hide = false) {
+  if (hide) return item.title + ' · 预览已隐藏';
   const detail =
     'content' in item
       ? [item.content, item.mood]
@@ -128,9 +130,9 @@ export function ImportPreview({
                 <Stack gap="md" mt="sm" mah="32dvh" style={{ overflowY: 'auto' }}>
                   {[...conflicts].map(([key, { kind, local, backup: item }]) => (
                     <Stack key={key} gap={4} style={{ overflowWrap: 'anywhere' }}>
-                      <Text size="xs">本机 · {summary(local)}</Text>
+                      <Text size="xs">本机 · {summary(local, privateConflict(local, item))}</Text>
                       <Text size="xs" c="dimmed">
-                        备份 · {summary(item)}
+                        备份 · {summary(item, privateConflict(local, item))}
                       </Text>
                       {conflictChanges(local, item, differentFiles).map((change, i) => (
                         <details key={i}>

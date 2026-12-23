@@ -19,7 +19,7 @@ export function summarizeUsage(data: AppData, sizes: Map<string, number>) {
           owners.set(id, {
             group: item.deletedAt === undefined ? group : 'trash',
             title: item.title,
-            name,
+            name: 'masked' in item && item.masked ? '已遮挡的附件' : name,
           });
       }
     }

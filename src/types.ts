@@ -51,12 +51,24 @@ export interface Recipe extends RecordContent {
   deletedAt?: number;
 }
 
+export interface Warranty {
+  purchasedOn?: string;
+  price?: string;
+  model?: string;
+  serial?: string;
+  servicePhone?: string;
+  seller?: string;
+}
+
 export interface DocumentItem extends RecordContent {
   id: string;
   title: string;
   description: string;
   category: string;
   important: boolean;
+  pinned?: boolean;
+  masked?: boolean;
+  warranty?: Warranty;
   date: string;
   expiryDate?: string;
   ocrText?: string;
@@ -109,6 +121,11 @@ export interface NoteEntry {
   title: string;
   content: string;
   mood: Mood;
+  entryDate?: string;
+  place?: string;
+  weather?: string;
+  tags?: string[];
+  favorite?: boolean;
   audio?: Attachment & { seconds?: number };
   photos?: Attachment[];
   createdAt: number;

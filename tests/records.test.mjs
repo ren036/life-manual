@@ -11,12 +11,19 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 after(() => vite.close());
+const { folderFor, inCabinet, cleanWarranty, validWarranty, warrantyEnd, copyableFields } =
+  await vite.ssrLoadModule('/src/documentCabinet.ts');
+const { makePdf } = await vite.ssrLoadModule('/src/scanPdf.ts');
+
 const { parseTags, planOrganization } = await vite.ssrLoadModule('/src/categories.ts');
+const { practiceSet, practiceTips, exercises, changePlan, recentPhotos } =
+  await vite.ssrLoadModule('/src/photoPractice.ts');
 const { frameCrop, referenceGuides, presets, scenes } =
   await vite.ssrLoadModule('/src/photoGuides.ts');
 const { inspiration, photographs, topicsFor, explorePhotos, searchPhotos } =
   await vite.ssrLoadModule('/src/photoGallery.ts');
-const { recordText, searchTerms, searchHits } = await vite.ssrLoadModule('/src/library.ts');
+const { recordText, searchTerms, searchHits, recordSummary, recordImage } =
+  await vite.ssrLoadModule('/src/library.ts');
 const { layoutColumn, visibleCards } = await vite.ssrLoadModule('/src/photoWindow.ts');
 const { isBackupOverdue } = await vite.ssrLoadModule('/src/dataSafety.ts');
 const { toggleFilter } = await vite.ssrLoadModule('/src/filters.ts');
@@ -49,7 +56,17 @@ const { previewMerge, planImport, prepareTrash, conflictChanges } = await vite.s
   '/src/storage/backupPlan.ts',
 );
 const { unfinishedCooking } = await vite.ssrLoadModule('/src/recipes.ts');
-const { journalMatch, journalMonths, journalLabel } = await vite.ssrLoadModule('/src/journal.ts');
+const {
+  journalMatch,
+  journalMonths,
+  journalLabel,
+  monthStats,
+  calendarDays,
+  shiftMonth,
+  compareNotes,
+  noteDay,
+  dayLabel,
+} = await vite.ssrLoadModule('/src/journal.ts');
 const { summarizeUsage } = await vite.ssrLoadModule('/src/storage/usage.ts');
 const { backupBlob, decodeFiles } = await vite.ssrLoadModule('/src/storage/backupFiles.ts');
 
@@ -1158,4 +1175,279 @@ test('瀑布流保留全部高度，远距离滚动只挂载邻近卡片并保�
   const rotated = layoutColumn(inspiration, 250, 75, 18);
   assert.ok(rotated.height > height);
   assert.deepEqual(layoutColumn([], 168, 73, 12), { rows: [], height: 0 });
+});
+
+const legacyDoc = {
+  id: 'doc1',
+  category: '发票与保修',
+  description: '',
+  important: false,
+  title: '冰箱发票',
+  date: '今天',
+  createdAt: 42,
+};
+test('旧分类保留原值，快捷分类可切换，参考图只在搜索或指定分类下出现', () => {
+  assert.equal(folderFor(legacyDoc), '发票票据');
+  assert.equal(folderFor({ ...legacyDoc, expiryDate: '2028-02-28' }), '保修说明');
+  assert.equal(folderFor({ ...legacyDoc, title: '冰箱说明书' }), '保修说明');
+  assert.equal(legacyDoc.category, '发票与保修');
+  assert.deepEqual(toggleFilter(['cabinet:证件资料', 'saved'], 'category:拍照参考'), [
+    'saved',
+    'category:拍照参考',
+  ]);
+  const photo = { ...legacyDoc, category: '拍照参考' };
+  assert.equal(inCabinet(photo, [], ' '), false);
+  assert.equal(inCabinet(photo, ['category:拍照参考'], ''), true);
+  assert.equal(inCabinet(photo, [], '冰箱'), true);
+});
+
+test('购买信息在旧备份中可选，支持检索并校验金额和日期', () => {
+  const warranty = cleanWarranty({
+    price: ' 123.50 ',
+    model: ' abc ',
+    serial: ' ',
+    purchasedOn: '2024-02-29',
+  });
+  assert.deepEqual(warranty, { purchasedOn: '2024-02-29', price: '123.50', model: 'abc' });
+  assert.equal(warrantyEnd(warranty.purchasedOn, 12), '2025-02-28');
+  assert.equal(warrantyEnd('2024-01-31', 1), '2024-02-29');
+  assert.equal(validWarranty({ price: '-1' }), false);
+  assert.equal(validWarranty({ purchasedOn: '2025-02-29' }), false);
+  const updated = { ...legacyDoc, pinned: true, masked: false, warranty };
+  const restore = (doc) => parseBackup({ ...oldBackup, documents: [doc] }).documents[0];
+  assert.deepEqual(restore(legacyDoc), legacyDoc);
+  assert.deepEqual(restore(updated), updated);
+  assert.throws(() => restore({ ...updated, masked: 'false' }));
+  assert.throws(() => restore({ ...updated, warranty: { price: '3.333' } }));
+  assert.equal(
+    searchHits({ kind: 'document', item: updated }, ['abc'])[0].target,
+    'warranty:model',
+  );
+});
+
+test('遮挡资料只按标题与分类检索，缩略图和摄影参考均不泄露', () => {
+  const item = {
+    ...legacyDoc,
+    masked: true,
+    category: '拍照参考',
+    ocrText: '号码',
+    tags: ['标签'],
+    description: '说明',
+    warranty: { model: '产品' },
+    attachments: [{ id: 'i', name: '私人照片', type: 'image/png' }],
+  };
+  const record = { kind: 'document', item };
+  assert.equal(recordText(record), '冰箱发票 拍照参考');
+  assert.equal(recordSummary(record), '预览已隐藏');
+  assert.equal(recordImage(record), undefined);
+  assert.deepEqual(referenceGuides([item]), []);
+});
+test('识别文字可提取编号、地址和电话并去重', () => {
+  assert.deepEqual(
+    copyableFields('发 票 号 码：00123\n地址： 南 京 路 21 号\n电话 13800000000\n号码：00123'),
+    [
+      { label: '发票号码', value: '00123' },
+      { label: '地址', value: '南京路 21 号' },
+      { label: '电话', value: '13800000000' },
+    ],
+  );
+});
+test('扫描 PDF 可按输入顺序读取多页和横竖方向', async () => {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const jpeg = new Blob([new Uint8Array([255, 216, 255, 217])]);
+  assert.throws(() => makePdf([]));
+  const pdf = makePdf([
+    { jpeg, width: 20, height: 10 },
+    { jpeg, width: 10, height: 20 },
+  ]);
+  assert.equal(pdf.type, 'application/pdf');
+  const task = getDocument({ data: new Uint8Array(await pdf.arrayBuffer()) });
+  try {
+    const doc = await task.promise;
+    assert.equal(doc.numPages, 2);
+    assert.deepEqual((await doc.getPage(1)).view, [0, 0, 842, 595]);
+    assert.deepEqual((await doc.getPage(2)).view, [0, 0, 595, 842]);
+  } finally {
+    await task.destroy();
+  }
+});
+
+test('跨分类继续新资料草稿时，分类和遮挡状态不会被新入口覆盖', () => {
+  const base = { category: '证件资料', masked: true, title: '' };
+  const value = { ...base, title: '护照' };
+  const draft = { base, value, revision: '{}' };
+  assert.deepEqual(
+    restoreDraft(draft, '{}', { category: '其他', masked: false, title: '' }).value,
+    value,
+  );
+});
+test('涉及隐私资料的备份冲突不展示任一版本的正文、附件名与保修字段', () => {
+  const local = {
+    ...legacyDoc,
+    masked: true,
+    description: '私密正文',
+    warranty: { model: '秘密型号' },
+    attachments: [{ id: 'pic', name: '私人图片', type: 'image/jpeg' }],
+  };
+  const backup = {
+    ...local,
+    masked: false,
+    description: '历史原文',
+    warranty: { model: '旧型号' },
+  };
+  const changes = conflictChanges(local, backup, new Set(['pic']));
+  assert.ok(changes.some((c) => c.label === '隐私遮挡'));
+  assert.doesNotMatch(JSON.stringify(changes), /私密正文|秘密型号|私人图片|历史原文|旧型号/);
+});
+
+const dayNote = {
+  id: 'sun',
+  title: '踏青',
+  mood: '开心',
+  content: '上午散步',
+  createdAt: new Date(2026, 3, 1, 11).getTime(),
+  entryDate: '2024-02-29',
+  place: '杭州',
+  weather: '晴',
+  favorite: true,
+  tags: ['旅行', '生活'],
+};
+test('补记按选定日期归档，旧随记仍按本机原日期排列', () => {
+  const old = {
+    ...dayNote,
+    id: 'old',
+    entryDate: undefined,
+    createdAt: new Date(2025, 0, 1, 9).getTime(),
+  };
+  assert.equal(noteDay(old), '2025-01-01');
+  assert.equal(dayLabel('2024-02-29', '2024-03-01'), '昨天 · 2月29日');
+  assert.deepEqual([dayNote, old].sort(compareNotes), [old, dayNote]);
+  assert.equal(journalMatch(dayNote, 'anniversary', '2028-02-29'), true);
+  assert.equal(journalMatch(dayNote, 'day:2024-02-29', '2026-04-01'), true);
+  assert.deepEqual(journalMonths([old, dayNote]), [
+    ['2025-01', 1],
+    ['2024-02', 1],
+  ]);
+  assert.deepEqual(toggleFilter(['day:2024-02-29', 'voice'], 'month:2024-02'), [
+    'voice',
+    'month:2024-02',
+  ]);
+  assert.deepEqual(toggleFilter(['anniversary', 'starred'], 'day:2024-02-29'), [
+    'starred',
+    'day:2024-02-29',
+  ]);
+});
+test('心情日历按周一开头，处理闰月、跨年和同日多条图文录音', () => {
+  const days = calendarDays('2024-02');
+  assert.equal(days[3], '2024-02-01');
+  assert.equal(days.at(-1), '2024-02-29');
+  assert.equal(calendarDays('2025-02').at(-1), '2025-02-28');
+  assert.equal(shiftMonth('2025-12', 1), '2026-01');
+  assert.equal(shiftMonth('2025-01', -1), '2024-12');
+  const second = {
+    ...dayNote,
+    id: 'b',
+    mood: '平静',
+    audio: { id: 'a' },
+    photos: [{ id: 'p1' }, { id: 'p2' }],
+  };
+  const stats = monthStats([dayNote, second, { ...dayNote, entryDate: '2024-03-01' }], '2024-02');
+  assert.equal(stats.days.size, 1);
+  assert.equal(stats.entries, 2);
+  assert.equal(stats.photos, 2);
+  assert.equal(stats.audio, 1);
+  assert.equal(stats.counts.get('开心'), 1);
+  assert.equal(stats.counts.get('平静'), 1);
+  assert.ok(journalMatch(second, 'voice', ''));
+  assert.ok(journalMatch(dayNote, 'starred', ''));
+  assert.ok(!journalMatch(dayNote, 'voice', ''));
+});
+test('随记地点、天气、日期和标签可搜索，完整备份保留可选字段', () => {
+  const hits = recordText({ kind: 'note', item: dayNote });
+  for (const query of ['杭州', '晴', '2024-02-29', '#旅行']) assert.ok(hits.includes(query));
+  const restore = (note) => parseBackup({ ...oldBackup, version: 4, notes: [note] }).notes[0];
+  assert.deepEqual(restore(dayNote), dayNote);
+  for (const bad of [
+    { entryDate: '2025-02-29' },
+    { favorite: 1 },
+    { tags: [null] },
+    { place: 1 },
+    { weather: {} },
+  ]) {
+    assert.throws(() => restore({ ...dayNote, ...bad }));
+  }
+});
+test('恢复跨天随记草稿保留原先选择的日期', () => {
+  const base = { entryDate: '2024-04-08', content: '' };
+  const value = { ...base, content: '还没写完' };
+  assert.deepEqual(
+    restoreDraft({ base, value, revision: 'null' }, 'null', { ...base, entryDate: '2024-04-10' })
+      .value,
+    value,
+  );
+});
+
+test('所有场景与主题都有新手跟拍，换一组不重复，离线只选可用图片', () => {
+  assert.deepEqual(
+    exercises.map((e) => e.field),
+    ['position', 'composition', 'light'],
+  );
+  for (const scene of scenes) {
+    assert.ok(practiceTips[scene]);
+    for (const topic of ['', ...topicsFor(scene)]) {
+      const a = practiceSet(inspiration, scene, topic, 0),
+        b = practiceSet(inspiration, scene, topic, 1);
+      assert.equal(a.length, 3);
+      assert.equal(new Set([...a, ...b].map((item) => item.id)).size, 6);
+      a.forEach((photo, i) => {
+        assert.equal(photo.subject, scene);
+        if (topic) assert.equal(photo.label, topic);
+        assert.ok(photo[exercises[i].field]);
+      });
+    }
+  }
+  assert.deepEqual(practiceSet([], '人像', '', 0), []);
+  assert.deepEqual(practiceSet([presets[0]], '美食', '', 4), [presets[0]]);
+});
+test('想拍清单标记已拍、重新练习与移除互不影响，浏览历史去重且不超过 20 张', () => {
+  const first = changePlan([], 'a', 'toggle');
+  const list = changePlan(first, 'b', 'toggle');
+  const done = changePlan(list, 'a', 'complete');
+  assert.deepEqual(done, [
+    { id: 'a', done: true },
+    { id: 'b', done: false },
+  ]);
+  assert.deepEqual(changePlan(done, 'a', 'resume'), list);
+  assert.deepEqual(changePlan(done, 'b', 'toggle'), [{ id: 'a', done: true }]);
+  assert.deepEqual(changePlan(done, 'x', 'complete'), done);
+  let recent = [];
+  for (let i = 0; i < 25; i++) recent = recentPhotos(recent, String(i));
+  assert.equal(recent.length, 20);
+  const reordered = recentPhotos(recent, '10');
+  assert.equal(reordered[0], '10');
+  assert.equal(reordered[1], '24');
+  assert.equal(new Set(reordered).size, 20);
+  assert.equal(reordered.length, 20);
+});
+test('横幅、方形和竖幅使用居中裁切，取景与成片比例一致', () => {
+  assert.deepEqual(frameCrop(960, 720, '4:3'), { x: 0, y: 0, w: 960, h: 720 });
+  assert.deepEqual(frameCrop(960, 720, '1:1'), { x: 120, y: 0, w: 720, h: 720 });
+  assert.deepEqual(frameCrop(720, 960, '4:3'), { x: 0, y: 210, w: 720, h: 540 });
+  for (const [width, height] of [
+    [1920, 1080],
+    [1080, 1920],
+    [641, 477],
+  ]) {
+    for (const [ratio, r] of [
+      ['4:3', 4 / 3],
+      ['1:1', 1],
+      ['3:4', 3 / 4],
+    ]) {
+      const { x, y, w, h } = frameCrop(width, height, ratio);
+      assert.ok(Math.abs(w / h - r) < 1e-8);
+      assert.ok(x >= 0 && y >= 0);
+      assert.ok(Math.abs(2 * x + w - width) < 1e-8);
+      assert.ok(Math.abs(2 * y + h - height) < 1e-8);
+    }
+  }
 });

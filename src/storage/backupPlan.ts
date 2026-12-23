@@ -190,8 +190,14 @@ const fieldNames: Record<string, string> = {
   ocrText: '识别文字',
   content: '正文',
   mood: '心情',
+  entryDate: '随记日期',
+  place: '地点',
+  weather: '天气',
   expiryDate: '到期日',
   important: '重要标记',
+  pinned: '常用置顶',
+  masked: '隐私遮挡',
+  warranty: '购买与保修',
   favorite: '收藏',
   audio: '录音',
   coverId: '封面',
@@ -201,6 +207,9 @@ const fieldNames: Record<string, string> = {
   dueDate: '截止日',
   completed: '完成状态',
 };
+export function privateConflict(a: BackupItem, b: BackupItem) {
+  return !!(('masked' in a && a.masked) || ('masked' in b && b.masked));
+}
 export function conflictChanges(local: BackupItem, other: BackupItem, different: Set<string>) {
   const result: { label: string; before: string; after: string }[] = [];
   const display = (v: unknown): string => {
@@ -258,6 +267,13 @@ export function conflictChanges(local: BackupItem, other: BackupItem, different:
           before: prior.get(file.id) + '（本机版）',
           after: file.name + '（备份版）',
         });
+  }
+  if (privateConflict(local, other)) {
+    return result.map((change) =>
+      ['标题', '分类', '隐私遮挡', '常用置顶', '重要标记'].includes(change.label)
+        ? change
+        : { label: change.label, before: '预览已隐藏', after: '预览已隐藏' },
+    );
   }
   return result;
 }

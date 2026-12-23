@@ -1,3 +1,5 @@
+import { noteDay } from './journal';
+import { warrantyEntries } from './documentCabinet';
 import { joinChineseWords } from './recognizedText';
 import { recordAttachments, recipeCover } from './attachments';
 import type { AppData, Attachment, DocumentItem, NoteEntry, Recipe } from './types';
@@ -35,10 +37,18 @@ export function searchFields(record: LibraryRecord) {
     for (const file of items ?? []) add('file:' + file.id, label, file.name);
   }
   add('title', '标题', record.item.title);
+  if (record.kind === 'document' && record.item.masked) {
+    add('category', '分类', record.item.category);
+    return fields;
+  }
   if (record.kind === 'note') {
     const { content, mood, audio, photos } = record.item;
     add('body', '随记', content);
     add('mood', '心情', mood);
+    add('place', '地点', record.item.place);
+    add('weather', '天气', record.item.weather);
+    add('date', '日期', noteDay(record.item));
+    for (const tag of record.item.tags ?? []) add('tag', '标签', '#' + tag);
     if (audio) files([audio], '录音');
     files(photos, '照片');
     return fields;
@@ -65,6 +75,8 @@ export function searchFields(record: LibraryRecord) {
       files(entry.attachments, '下厨照片');
     }
   } else {
+    for (const { key, label, text } of warrantyEntries(item.warranty))
+      add('warranty:' + key, label, text);
     add('body', '说明', item.description);
     add('ocr', '识别文字', joinChineseWords(item.ocrText ?? ''));
   }
@@ -128,6 +140,7 @@ export function searchTerms(query: string) {
 export function recordSummary(record: LibraryRecord) {
   if (record.kind === 'note') return record.item.content;
   if (record.kind === 'recipe') return record.item.ingredients.join('、') || record.item.notes;
+  if (record.item.masked) return '预览已隐藏';
   return record.item.description || record.item.attachmentName || '';
 }
 export function recordImage(record: LibraryRecord): string | undefined {
@@ -136,7 +149,7 @@ export function recordImage(record: LibraryRecord): string | undefined {
     const cover = recipeCover(record.item);
     return cover.available ? cover.id : undefined;
   }
-  if (record.kind === 'document')
+  if (record.kind === 'document' && !record.item.masked)
     return recordAttachments(record.item).find((file) => file.type.startsWith('image/'))?.id;
 }
 export function shortDate(value: number) {

@@ -1,3 +1,4 @@
+import { CopyText, DocumentDetails } from '../components/DocumentDetails';
 import { Highlight } from '../components/SearchMatches';
 import { joinChineseWords } from '../recognizedText';
 import { RecipeIntro } from '../components/RecipeIntro';
@@ -6,7 +7,7 @@ import { ShareRecord } from '../components/ShareRecord';
 import { compareCookingDates, unfinishedCooking } from '../recipes';
 import { DocumentExpiry } from '../components/DocumentExpiry';
 import { ActionIcon, Badge, Button, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
-import { Camera, Pencil, Trash2 } from 'lucide-react';
+import { Camera, Pencil, Trash2, Pin, PinOff } from 'lucide-react';
 import { ReactNode } from 'react';
 import { recordAttachments, recipeCoverPhoto } from '../attachments';
 import type { CookingRecord, DocumentItem, Recipe } from '../types';
@@ -37,6 +38,7 @@ export function RecordDetailPage({
   item,
   today,
   onRenew,
+  onPin,
   onOpenRecipe,
   onToggleFavorite,
   onCookedToday,
@@ -47,6 +49,7 @@ export function RecordDetailPage({
   item: Recipe | DocumentItem;
   today: string;
   onOpenRecipe: (id: string) => boolean;
+  onPin: (item: DocumentItem) => Promise<void>;
   onRenew: (item: DocumentItem, date?: string) => Promise<void>;
   onCookedToday: (item: Recipe) => Promise<void>;
   onToggleFavorite?: (item: Recipe) => void;
@@ -117,6 +120,17 @@ export function RecordDetailPage({
               {new Date(item.createdAt).toLocaleDateString('zh-CN')}
             </Text>
             <Group gap={4}>
+              {!isRecipe && (
+                <Button
+                  variant="subtle"
+                  size="compact-sm"
+                  mih={40}
+                  leftSection={item.pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                  onClick={() => void onPin(item)}
+                >
+                  {item.pinned ? '取消置顶' : '置顶'}
+                </Button>
+              )}
               <ShareRecord item={item} />
             </Group>
           </Group>
@@ -130,6 +144,7 @@ export function RecordDetailPage({
           onUpdate={(date) => onRenew(item, date)}
         />
       )}
+      {!isRecipe && <DocumentDetails item={item} />}
       {item.attachmentName && !attachments.some((a) => a.name === item.attachmentName) && (
         <Text size="sm" c="dimmed">
           <Highlight field="legacy" text={item.attachmentName} />
@@ -185,7 +200,8 @@ export function RecordDetailPage({
       )}
       {!isRecipe && item.ocrText && (
         <details className="editor-options detail-section">
-          <summary>识别文字（可用于搜索）</summary>
+          <summary>{item.masked ? '识别文字' : '识别文字（可用于搜索）'}</summary>
+          <CopyText text={item.ocrText} />
           <Stack gap={4}>
             {item.ocrText.split('\n').map((line, index) => (
               <Text key={index}>

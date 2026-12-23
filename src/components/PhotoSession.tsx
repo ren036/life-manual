@@ -1,7 +1,13 @@
+import { ShotComparison } from './ShotComparison';
+import { usePhotoPlan, useRecentPhotos } from '../hooks/usePhotoPlan';
+import { exercises } from '../photoPractice';
 import { useRef, useContext, useEffect, useMemo, useState } from 'react';
 import { Button, FileButton } from '@mantine/core';
 import {
   ArrowLeft,
+  ListPlus,
+  Check,
+  NotebookPen,
   Bookmark,
   Camera,
   ChevronLeft,
@@ -19,10 +25,18 @@ import {
   X,
 } from 'lucide-react';
 import { Modal } from './BackLayers';
+import { AttachmentPreview } from './AttachmentPreview';
 import { PhotoPreview } from './PhotoPreview';
 import { PhotoOutline } from './PhotoOutline';
 import { useGalleryDownloads } from '../galleryDownloads';
-import { scenes, presets, referenceGuides, type PhotoGuide } from '../photoGuides';
+import {
+  scenes,
+  presets,
+  referenceGuides,
+  type PhotoGuide,
+  photoRatios,
+  type PhotoRatio,
+} from '../photoGuides';
 import { photographs, topicsFor } from '../photoGallery';
 import { usePhotoFavorites } from '../hooks/usePhotoFavorites';
 import { getAttachmentUrl } from '../storage/database';
@@ -71,6 +85,9 @@ function usePhotoUrl(attachmentId?: string, file?: File) {
 interface Props {
   initial: string;
   searchResults?: PhotoGuide[];
+  sequence?: PhotoGuide[];
+  practice?: boolean;
+  onJournal?: (file: File) => void;
   startLive?: boolean;
   onClose: () => void;
   onSave?: (photo: File) => Promise<void>;
@@ -81,6 +98,9 @@ interface Props {
 export function PhotoSession({
   initial,
   searchResults,
+  sequence,
+  practice,
+  onJournal,
   startLive = false,
   onClose,
   onSave,
@@ -105,6 +125,19 @@ export function PhotoSession({
   const [id, setId] = useState(initial);
   const [live, setLive] = useState(startLive);
   const [shot, setShot] = useState<File>();
+  const [shotGuide, setShotGuide] = useState<PhotoGuide>();
+  const { items, togglePlan, setDone } = usePhotoPlan();
+  const { remember } = useRecentPhotos();
+  const settings = useRef<CameraSettings>({
+    ratio: '3:4',
+    grid: '三分',
+    timer: 0,
+    alpha: 25,
+    overlay: '叠图',
+    outline: true,
+  });
+  const [sourceError, setSourceError] = useState('');
+  useEffect(() => setSourceError(''), [id]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
@@ -115,11 +148,17 @@ export function PhotoSession({
     0,
     guides.findIndex((item) => item.id === id),
   );
-  const guide = guides[index];
+  const guide = shotGuide ?? guides[index];
+  const planItem = items.find((item) => item.id === guide.id);
+  useEffect(() => {
+    if (!shot) remember(guide.id);
+  }, [guide.id]);
   // Keep the order of the opened search even when a favorite is removed mid-preview.
   const [initialResults] = useState(searchResults);
-  const inSearch = initialResults?.some((item) => item.id === guide.id);
+  const inSequence = sequence?.some((item) => item.id === guide.id);
+  const inSearch = !sequence && initialResults?.some((item) => item.id === guide.id);
   const related = useMemo(() => {
+    if (inSequence && sequence) return sequence.filter((photo) => available.has(photo.id));
     if (inSearch && initialResults && guide.credit)
       return initialResults.filter((p) => p.credit && available.has(p.id));
     const ids = inSearch && initialResults ? new Set(initialResults.map((p) => p.id)) : undefined;
@@ -130,14 +169,23 @@ export function PhotoSession({
           ? item.credit && item.label === guide.label
           : !item.credit && item.subject === guide.subject),
     );
-  }, [guides, available, guide, inSearch, initialResults]);
+  }, [guides, available, guide, inSearch, initialResults, inSequence, sequence]);
   const position = related.findIndex((item) => item.id === guide.id);
   const thumbnailCount = Math.min(5, related.length);
   const reference = usePhotoUrl(guide.attachmentId);
-  const source = guide.source ?? reference;
+  const source = sourceError === guide.id ? undefined : (guide.source ?? reference);
+  const exercise = practice && inSequence ? exercises[position] : undefined;
   const preview = usePhotoUrl(undefined, shot);
   function change(delta: number) {
+    if (related.length < 2) return;
     setId(related[(position + delta + related.length) % related.length].id);
+  }
+  function resetShot() {
+    setShot(undefined);
+    setShotGuide(undefined);
+    setSaved(false);
+    setDownloaded(false);
+    setError('');
   }
   function close() {
     if (enlarged) {
@@ -155,6 +203,7 @@ export function PhotoSession({
     try {
       await onSave(shot);
       setSaved(true);
+      if (planItem) setDone(guide.id, true);
     } catch {
       setError('收藏失败，请下载照片并检查本机空间。');
     } finally {
@@ -260,7 +309,7 @@ export function PhotoSession({
         )}
         {shot ? (
           <div className="photo-result">
-            <img src={preview} alt="拍摄结果" />
+            <ShotComparison src={preview} reference={source} />
             {error && <p role="alert">{error}</p>}
             <div>
               <Button
@@ -273,10 +322,7 @@ export function PhotoSession({
                     !window.confirm('这张照片还没保存，确定放弃并重拍吗？')
                   )
                     return;
-                  setShot(undefined);
-                  setSaved(false);
-                  setDownloaded(false);
-                  setError('');
+                  resetShot();
                 }}
               >
                 重拍
@@ -288,6 +334,7 @@ export function PhotoSession({
                   <Button
                     component="a"
                     variant="light"
+                    disabled={!preview}
                     href={preview}
                     download={shot.name}
                     leftSection={<Download size={17} />}
@@ -306,13 +353,62 @@ export function PhotoSession({
                 </>
               )}
             </div>
+            {(onJournal || planItem) && (
+              <div className="shot-more">
+                {inSequence &&
+                  position >= 0 &&
+                  position + 1 < related.length &&
+                  (saved || downloaded) && (
+                    <Button
+                      variant="light"
+                      disabled={saving}
+                      onClick={() => {
+                        change(1);
+                        resetShot();
+                        setLive(false);
+                      }}
+                    >
+                      下一张
+                    </Button>
+                  )}
+                {onJournal && (
+                  <Button
+                    disabled={saving}
+                    variant="white"
+                    color="dark"
+                    leftSection={<NotebookPen size={16} />}
+                    onClick={() => onJournal(shot)}
+                  >
+                    写随记
+                  </Button>
+                )}
+                {planItem && (
+                  <Button
+                    disabled={saving}
+                    variant="light"
+                    leftSection={<Check size={17} />}
+                    onClick={() => setDone(guide.id, !planItem.done)}
+                  >
+                    {planItem.done ? '已拍 · 撤销' : '标记已拍'}
+                  </Button>
+                )}
+              </div>
+            )}
             {!onUse && <small>「存入参考」会将照片保存到本机的「资料 · 拍照参考」。</small>}
           </div>
         ) : live ? (
           <Viewfinder
             guide={guide}
             source={source}
-            onShot={setShot}
+            onShot={(file) => {
+              setShotGuide(guide);
+              setShot(file);
+            }}
+            initialSettings={settings.current}
+            onSettings={(next) => {
+              settings.current = next;
+            }}
+            focus={exercise?.field}
             onStudy={() => setLive(false)}
           />
         ) : (
@@ -351,6 +447,7 @@ export function PhotoSession({
                   src={source}
                   data-personal={guide.credit || guide.attachmentId ? true : undefined}
                   alt={guide.title}
+                  onError={() => setSourceError(guide.id)}
                 />
               ) : (
                 <span>暂时无法显示参考图</span>
@@ -378,7 +475,14 @@ export function PhotoSession({
                 <div className="study-related">
                   <div>
                     <strong>
-                      {inSearch ? '实拍结果' : guide.label} · {position + 1} / {related.length}
+                      {exercise
+                        ? exercise.label
+                        : inSequence
+                          ? guide.label
+                          : inSearch
+                            ? '实拍结果'
+                            : guide.label}{' '}
+                      · {position + 1} / {related.length}
                     </strong>
                     <button
                       type="button"
@@ -405,7 +509,11 @@ export function PhotoSession({
                             aria-pressed={delta === 0}
                             onClick={() => change(delta)}
                           >
-                            <PhotoPreview photo={photo} />
+                            {photo.attachmentId ? (
+                              <AttachmentPreview id={photo.attachmentId} enabled alt="" />
+                            ) : (
+                              <PhotoPreview photo={photo} />
+                            )}
                           </button>
                         );
                       })}
@@ -428,7 +536,11 @@ export function PhotoSession({
                   [Sun, '用光', guide.light],
                 ] as const
               ).map(([Icon, title, text]) => (
-                <div className="study-tip" key={String(title)}>
+                <div
+                  className="study-tip"
+                  data-focus={(exercise && guide[exercise.field] === text) || undefined}
+                  key={String(title)}
+                >
                   <Icon size={20} />
                   <div>
                     <strong>{title}</strong>
@@ -443,7 +555,16 @@ export function PhotoSession({
               )}
             </div>
             <div className="study-action">
-              <Button fullWidth leftSection={<Camera size={19} />} onClick={() => setLive(true)}>
+              <Button
+                variant="light"
+                aria-pressed={!!planItem}
+                aria-label={planItem ? '移出想拍清单' : '加入想拍清单'}
+                leftSection={planItem ? <Check size={17} /> : <ListPlus size={17} />}
+                onClick={() => togglePlan(guide.id)}
+              >
+                {planItem ? '已加入' : '想拍'}
+              </Button>
+              <Button leftSection={<Camera size={19} />} onClick={() => setLive(true)}>
                 照着拍
               </Button>
             </div>
@@ -454,12 +575,30 @@ export function PhotoSession({
   );
 }
 
+const grids = ['三分', '中线', '对角', '无'] as const;
+const overlays = ['叠图', '小窗', '隐藏'] as const;
+const ratios = Object.keys(photoRatios) as PhotoRatio[];
+type CameraSettings = {
+  ratio: PhotoRatio;
+  grid: (typeof grids)[number];
+  timer: 0 | 3 | 10;
+  alpha: number;
+  overlay: (typeof overlays)[number];
+  outline: boolean;
+};
+
 function Viewfinder({
   guide,
   source,
   onShot,
   onStudy,
+  initialSettings,
+  onSettings,
+  focus,
 }: {
+  initialSettings: CameraSettings;
+  onSettings: (settings: CameraSettings) => void;
+  focus?: (typeof exercises)[number]['field'];
   guide: PhotoGuide;
   source?: string;
   onShot: (file: File) => void;
@@ -467,21 +606,38 @@ function Viewfinder({
 }) {
   const resetCapture = useRef<() => void>(null);
   const camera = usePhotoCamera();
-  const [grid, setGrid] = useState(true);
-  const [outline, setOutline] = useState(true);
-  const [timer, setTimer] = useState(false);
+  // Opacity changes only need to redraw the viewfinder, not the whole photo library.
+  const [settings, setSettings] = useState(initialSettings);
+  const { grid, outline, timer, alpha, ratio, overlay } = settings;
+  const update = (changes: Partial<CameraSettings>) => {
+    const next = { ...settings, ...changes };
+    setSettings(next);
+    onSettings(next);
+  };
+  const [hint, setHint] = useState<(typeof exercises)[number]['field']>(focus ?? 'composition');
+  const [imageFailed, setImageFailed] = useState(false);
+  const hasImage = source && !imageFailed;
+  const hasOutline = !!guide.source && !guide.credit && ratio === '3:4';
+  const current = exercises.findIndex((item) => item.field === hint);
+  const shooting = useRef(false);
   const [seconds, count] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [alpha, setAlpha] = useState(25);
+  useEffect(() => {
+    count(0);
+    setHint(focus ?? 'composition');
+    setImageFailed(false);
+  }, [guide.id, focus]);
   const [error, setError] = useState('');
   const ready = camera.status === 'ready';
   async function capture() {
-    if (busy || !ready) return;
+    if (shooting.current || !ready) return;
+    shooting.current = true;
     setBusy(true);
     setError('');
     try {
-      onShot(await camera.capture());
+      onShot(await camera.capture(ratio));
     } catch {
+      shooting.current = false;
       setError('未能拍摄，请等画面稳定后重试。');
       setBusy(false);
     }
@@ -500,7 +656,17 @@ function Viewfinder({
   }, [seconds, ready]);
   return (
     <div className="viewfinder">
-      <div className="camera-frame">
+      <div
+        className="camera-frame"
+        style={
+          ready
+            ? ({
+                aspectRatio: String(photoRatios[ratio]),
+                '--camera-ratio': photoRatios[ratio],
+              } as React.CSSProperties)
+            : undefined
+        }
+      >
         <video
           ref={camera.video}
           muted
@@ -510,17 +676,19 @@ function Viewfinder({
         />
         {ready ? (
           <>
-            {source && (
+            {source && !imageFailed && overlay !== '隐藏' && (
               <img
                 src={source}
-                style={{ opacity: alpha / 100 }}
+                onError={() => setImageFailed(true)}
+                data-mini={overlay === '小窗' || undefined}
+                style={{ opacity: overlay === '小窗' ? 1 : alpha / 100 }}
                 alt=""
                 data-personal={guide.credit || guide.attachmentId ? true : undefined}
                 className="photo-ghost"
               />
             )}
-            {grid && <div className="photo-thirds" />}
-            {outline && <PhotoOutline id={guide.id} />}
+            {grid !== '无' && <div className="photo-thirds" data-grid={grid} />}
+            {outline && hasOutline && <PhotoOutline id={guide.id} />}
             {!!seconds && (
               <strong role="status" className="countdown">
                 {seconds}
@@ -566,47 +734,90 @@ function Viewfinder({
           <p role="status">
             {error ||
               camera.message ||
-              (!source ? '未能读取参考图，仍可使用相机。' : guide.composition)}
+              (!hasImage ? '未能读取参考图，仍可使用相机。' : guide[hint])}
           </p>
-          <div className="overlay-settings">
-            <button type="button" aria-pressed={grid} onClick={() => setGrid(!grid)}>
-              <Grid3X3 size={16} />
-              网格
+          <div className="camera-switches">
+            <button
+              type="button"
+              disabled={!!seconds || busy}
+              aria-label={'切换画幅，当前 ' + ratio}
+              onClick={() => update({ ratio: ratios[(ratios.indexOf(ratio) + 1) % ratios.length] })}
+            >
+              {ratio}
             </button>
-            {guide.source && !guide.credit && (
-              <button type="button" aria-pressed={outline} onClick={() => setOutline(!outline)}>
+            <button
+              type="button"
+              aria-label={'切换网格，当前' + grid}
+              onClick={() => update({ grid: grids[(grids.indexOf(grid) + 1) % grids.length] })}
+            >
+              <Grid3X3 size={15} />
+              {grid}
+            </button>
+            <button
+              type="button"
+              aria-label={'切换拍摄提示，当前' + exercises[current].label}
+              onClick={() => setHint(exercises[(current + 1) % exercises.length].field)}
+            >
+              {['机位', '构图', '用光'][current]}
+            </button>
+            <button
+              type="button"
+              aria-label={'切换参考图，当前' + overlay}
+              disabled={!hasImage}
+              onClick={() =>
+                update({ overlay: overlays[(overlays.indexOf(overlay) + 1) % overlays.length] })
+              }
+            >
+              {overlay}
+            </button>
+          </div>
+          <div className="overlay-settings">
+            {hasOutline && (
+              <button
+                type="button"
+                aria-pressed={outline}
+                onClick={() => update({ outline: !outline })}
+              >
                 <Scan size={16} />
                 轮廓
               </button>
             )}
-            <label>
-              参考图
-              <input
-                type="range"
-                min="0"
-                max="100"
-                aria-label="参考图透明度"
-                value={alpha}
-                onChange={(e) => setAlpha(+e.target.value)}
-              />
-              {alpha}%
-            </label>
+            {overlay === '叠图' && hasImage ? (
+              <label>
+                参考图
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  aria-label="参考图透明度"
+                  value={alpha}
+                  onChange={(e) => update({ alpha: +e.target.value })}
+                />
+                {alpha}%
+              </label>
+            ) : (
+              <small>
+                {overlay === '小窗' ? '轻点「小窗」可隐藏参考图' : '网格与提示不会出现在成片中'}
+              </small>
+            )}
           </div>
           <div className="camera-buttons">
             <button
               type="button"
-              aria-pressed={timer}
+              aria-pressed={!!timer}
+              aria-label={'切换倒计时，当前' + (timer ? timer + '秒' : '关闭')}
               disabled={!!seconds || busy}
-              onClick={() => setTimer(!timer)}
+              onClick={() => update({ timer: timer === 0 ? 3 : timer === 3 ? 10 : 0 })}
             >
-              <Timer size={21} />3 秒
+              <Timer size={21} />
+              {timer ? timer + ' 秒' : '定时'}
             </button>
             <button
               type="button"
               className="shutter"
               disabled={busy}
               aria-label={seconds ? '取消倒计时' : '拍摄照片'}
-              onClick={() => (seconds ? count(0) : timer ? count(3) : void capture())}
+              onClick={() => (seconds ? count(0) : timer ? count(timer) : void capture())}
             />
             <button
               type="button"

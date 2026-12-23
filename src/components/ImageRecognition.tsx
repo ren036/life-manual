@@ -5,7 +5,7 @@ import { recognizeImages, type RecognizedPage } from '../ocr';
 import { parseRecipeText, type RecipeText } from '../recognizedText';
 import type { DraftAttachment } from '../types';
 import { AttachmentPreview } from './AttachmentPreview';
-import { LocalPreview } from './AttachmentPicker';
+import { LocalPreview } from './LocalPreview';
 
 interface Props {
   images: DraftAttachment[];

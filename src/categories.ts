@@ -5,7 +5,9 @@ const CATEGORY_PRESETS: Record<AddMode, string[]> = {
   documents: [
     '证件资料',
     '医疗健康',
-    '发票与保修',
+    '发票票据',
+    '保修说明',
+    '合同文件',
     '家庭与房屋',
     '车辆',
     '教育',

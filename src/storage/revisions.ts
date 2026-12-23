@@ -59,6 +59,19 @@ export function restoreDraft<T extends object>(
   // Carry over only edited fields. Earlier drafts did not store an initial form.
   if (draft.base) {
     for (const key of Object.keys(initial) as (keyof T)[]) {
+      // Keep the day selected when starting a new journal entry.
+      if (key === 'entryDate' && previous === null && current === null && key in draft.value)
+        continue;
+      // A new document's folder and privacy defaults belong to the draft, even
+      // when resumed via a different shortcut.
+      if (
+        !oldItem &&
+        !newItem &&
+        'masked' in initial &&
+        (key === 'category' || key === 'masked') &&
+        key in draft.value
+      )
+        continue;
       if (signature(draft.base[key]) === signature(value[key])) value[key] = initial[key];
     }
   } else if (recipe && 'favorite' in value && value.favorite === !!oldItem.favorite) {

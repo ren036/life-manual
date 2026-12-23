@@ -1,3 +1,4 @@
+import type { NoteStart } from '../journal';
 import { mergeRecipeEdit, checkCurrent, EditConflict } from '../storage/revisions';
 import { showUndo } from '../undo';
 import { localDateKey } from '../dueDates';
@@ -27,8 +28,9 @@ export type Editor =
       kind: 'record';
       mode: AddMode;
       item?: SavedItem;
+      initialCategory?: string;
     }
-  | { kind: 'note'; item?: NoteEntry }
+  | { kind: 'note'; item?: NoteEntry; start?: NoteStart }
   | { kind: 'cooking'; recipe: Recipe; record?: CookingRecord };
 
 export function useEditor(
@@ -39,8 +41,10 @@ export function useEditor(
   const [editor, setCurrent] = useState<(Editor & { epoch: string | null }) | null>(null);
   const setEditor = (next: Editor | null) => setCurrent(next && { ...next, epoch });
   const closeEditor = () => setEditor(null);
-  const startAdd = (mode: AddMode) => setEditor({ kind: 'record', mode });
-  const startNote = (item?: NoteEntry) => setEditor({ kind: 'note', item });
+  const startAdd = (mode: AddMode, initialCategory?: string) =>
+    setEditor({ kind: 'record', mode, initialCategory });
+  const startNote = (item?: NoteEntry, start?: NoteStart) =>
+    setEditor({ kind: 'note', item, start });
   const startCooking = (recipe: Recipe, record?: CookingRecord) => {
     if (record) notifications.hide('quick-cooking-' + record.id);
     setEditor({ kind: 'cooking', recipe, record });
@@ -77,6 +81,18 @@ export function useEditor(
     closeEditor();
     if (editor.item) toast('随记已更新');
     else onNoteCreated(note);
+  }
+
+  async function toggleNoteFavorite(note: NoteEntry) {
+    try {
+      const next = { ...note, favorite: !note.favorite };
+      await saveNoteFiles(next, [], note, epoch);
+      saved(next);
+      toast(next.favorite ? '已收藏随记' : '已取消收藏');
+    } catch {
+      await refresh();
+      errorToast('随记收藏未更新，请核对最新内容后重试');
+    }
   }
 
   async function toggleFavorite(item: Recipe) {
@@ -185,5 +201,6 @@ export function useEditor(
       guardedSave(addCookingRecord, item, files),
     cookedToday,
     toggleFavorite,
+    toggleNoteFavorite,
   };
 }

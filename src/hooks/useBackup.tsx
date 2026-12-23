@@ -1,5 +1,5 @@
 import { isStandalone, protectStandaloneData } from '../standalone';
-import { clearPersonalPreferences } from '../preferences';
+import { clearPersonalPreferences, recentDocumentKey, recentPhotoKey } from '../preferences';
 import { resetPageState } from './usePageState';
 import { clearThumbnails } from '../thumbnails';
 import { Stack, Text } from '@mantine/core';
@@ -189,7 +189,11 @@ export function useBackup(
             if (replace && !total && count)
               throw new Error('备份中仅有过期记录，请先勾选保留过期记录');
             await importBackup(incoming, snapshot, options, progress('正在恢复附件'));
-            if (replace) resetPageState();
+            if (replace) {
+              resetPageState();
+              localStorage.removeItem(recentDocumentKey);
+              localStorage.removeItem(recentPhotoKey);
+            }
             clearThumbnails();
             await refresh();
             setTab('home');

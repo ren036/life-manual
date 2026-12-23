@@ -1,4 +1,5 @@
-import { validTimestamp } from '../dueDates';
+import { noteDay, noteTime, moodIcons } from '../journal';
+import { JournalStar } from '../components/JournalFeed';
 import { FileMatch, Highlight } from '../components/SearchMatches';
 import { DetailAttachment } from '../components/DetailAttachment';
 import { SimpleGrid } from '@mantine/core';
@@ -6,7 +7,13 @@ import { NoteAudio } from '../components/NoteAudio';
 import { AudioLines, NotebookPen } from 'lucide-react';
 
 import type { NoteEntry } from '../types';
-export function NoteDetailPage({ note }: { note: NoteEntry }) {
+export function NoteDetailPage({
+  note,
+  onStar,
+}: {
+  note: NoteEntry;
+  onStar: (item: NoteEntry) => Promise<void>;
+}) {
   const lines = note.content.split('\n');
   const body =
     lines[0].trim() === note.title.trim() ? lines.slice(1).join('\n').trim() : note.content;
@@ -17,24 +24,37 @@ export function NoteDetailPage({ note }: { note: NoteEntry }) {
         随记
         <span className="tiny-dot" />
         <span className="note-mood">
-          <Highlight field="mood" text={note.mood} />
+          {moodIcons[note.mood]} <Highlight field="mood" text={note.mood} />
         </span>
+        <JournalStar note={note} onStar={onStar} />
       </div>
       <h1>
         <Highlight field="title" text={note.title} />
       </h1>
       <p className="detail-date">
-        {!validTimestamp(note.createdAt)
-          ? '日期未知'
-          : new Intl.DateTimeFormat('zh-CN', {
-              year: 'numeric',
-              month: 'long',
-              day: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: false,
-            }).format(note.createdAt)}
+        <Highlight field="date" text={noteDay(note) || '日期未知'} /> {noteTime(note)}
+        {note.weather && (
+          <>
+            {' '}
+            · <Highlight field="weather" text={note.weather} />
+          </>
+        )}
+        {note.place && (
+          <>
+            {' '}
+            · <Highlight field="place" text={note.place} />
+          </>
+        )}
       </p>
+      {!!note.tags?.length && (
+        <div className="journal-labels">
+          {note.tags.map((tag) => (
+            <span key={tag}>
+              <Highlight field="tag" text={'#' + tag} />
+            </span>
+          ))}
+        </div>
+      )}
       {body && (
         <div className="note-body">
           <Highlight field="body" text={body} />

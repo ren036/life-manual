@@ -16,6 +16,8 @@ import './cookbook.css';
 import './reading.css';
 import './studio.css';
 import './photography.css';
+import './documents.css';
+import './journal.css';
 
 const theme = createTheme({
   primaryColor: 'pine',

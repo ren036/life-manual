@@ -1,3 +1,4 @@
+import { PhotoTools } from '../components/PhotoTools';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { PhotoPreview } from '../components/PhotoPreview';
 import { useMediaQuery } from '@mantine/hooks';
@@ -76,16 +77,24 @@ export function PhotoPage({
   epoch,
   onSaved,
   onManage,
+  onJournal,
 }: {
   epoch: string | null;
   onSaved: (item: DocumentItem) => void;
   onManage: (id: string) => void;
+  onJournal: (file: File) => void;
 }) {
   const resetFile = useRef<() => void>(null);
   const history = useRecentSearches('photos');
   const guides = usePhotoGuides();
   const [view, setView] = usePageState<(typeof views)[number]>('photo:view', '灵感库');
-  const [session, start] = useState<{ id: string; live: boolean }>();
+  const [session, start] = useState<{
+    id: string;
+    live: boolean;
+    sequence?: PhotoGuide[];
+    practice?: boolean;
+  }>();
+  const [toolVersion, resetTools] = useState(0);
   const [saving, setSaving] = useState(false);
   const { likes, toggle, favorites } = usePhotoFavorites();
   const { online, cached } = useGalleryDownloads();
@@ -210,6 +219,16 @@ export function PhotoPage({
         />
         <img className="book-art" alt="" src="/studio/camera.webp" />
       </div>
+      <PhotoTools
+        key={toolVersion}
+        pool={pool}
+        guides={guides}
+        scene={library ? filter.scene : ''}
+        studying={!!session}
+        onOpen={(photo, sequence, practice) =>
+          start({ id: photo.id, live: false, sequence, practice })
+        }
+      />
       <div className="library-controls">
         <TextInput
           className="library-search"
@@ -474,6 +493,13 @@ export function PhotoPage({
           searchResults={
             searching || personal || (filters.length > 0 && library) ? list : undefined
           }
+          sequence={session.sequence}
+          practice={session.practice}
+          onJournal={(file) => {
+            start(undefined);
+            resetTools((n) => n + 1);
+            onJournal(file);
+          }}
           startLive={session.live}
           onClose={() => start(undefined)}
           onSave={save}

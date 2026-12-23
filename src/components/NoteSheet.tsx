@@ -1,3 +1,7 @@
+import { moodIcons, moods, noteDay, weatherOptions, type NoteStart } from '../journal';
+import { localDateKey, daysFromDate } from '../dueDates';
+import { parseTags, tagLimit } from '../categories';
+import { optimizeAttachments } from '../imageCompression';
 import { modals } from '@mantine/modals';
 import { useNoteRecorder, durationLabel, type RecordedAudio } from '../hooks/useNoteRecorder';
 import { NoteAudio } from './NoteAudio';
@@ -7,7 +11,8 @@ import {
   Button,
   Fieldset,
   Group,
-  SegmentedControl,
+  NativeSelect,
+  Checkbox,
   Stack,
   Text,
   Textarea,
@@ -38,10 +43,8 @@ interface SpeechRecognitionLike {
 }
 type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
 
-const moodData = ['😄 开心', '😌 平静', '😔 低落', '😟 焦虑', '😤 生气'];
-const moodFromLabel = (value: string) => value.slice(3) as Mood;
-
 interface Props {
+  start?: NoteStart;
   open: boolean;
   initialNote?: NoteEntry;
   onClose: () => void;
@@ -50,11 +53,17 @@ interface Props {
 export function NoteSheet(props: Props) {
   return props.open ? <NoteEditor key={props.initialNote?.id || 'new'} {...props} /> : null;
 }
-function NoteEditor({ initialNote, onClose, onSave }: Props) {
+function NoteEditor({ initialNote, start: quick, onClose, onSave }: Props) {
+  const today = localDateKey();
   const draft = useEditorDraft(
     'note:' + (initialNote?.id || 'new'),
     {
       title: initialNote?.title || '',
+      entryDate: initialNote ? noteDay(initialNote) : quick?.date || today,
+      place: initialNote?.place ?? '',
+      weather: initialNote?.weather ?? '',
+      tags: initialNote?.tags?.join('，') ?? '',
+      favorite: !!initialNote?.favorite,
       content: initialNote?.content || '',
       mood: (initialNote?.mood || '平静') as Mood,
       photos: (initialNote?.photos ?? []) as DraftAttachment[],
@@ -65,7 +74,18 @@ function NoteEditor({ initialNote, onClose, onSave }: Props) {
     initialNote ? { store: 'notes', id: initialNote.id } : undefined,
   );
   const [photosBusy, setPhotosBusy] = useState(false);
-  const { title, content, mood, audio, photos = [] } = draft.value;
+  const {
+    title,
+    content,
+    mood,
+    audio,
+    photos = [],
+    entryDate = today,
+    place = '',
+    weather = '',
+    tags = '',
+    favorite = false,
+  } = draft.value;
   const setTitle = (value: string) => draft.setField('title', value);
   const setContent = (value: React.SetStateAction<string>) => draft.setField('content', value);
   const setMood = (value: Mood) => draft.setField('mood', value);
@@ -92,12 +112,12 @@ function NoteEditor({ initialNote, onClose, onSave }: Props) {
     }
   }, [closeAfterStop, recorder.state, audio]);
   function start() {
-    if (audio)
+    if (preview)
       modals.openConfirmModal({
         title: '重新录音？',
         centered: true,
         zIndex: 500,
-        children: '录好后将替换本次草稿里的录音，已保存的随记暂时不变。',
+        children: '新录音会替换编辑器里的录音，保存后生效。',
         labels: { cancel: '取消', confirm: '重新录音' },
         onConfirm: () => void recorder.start(),
       });
@@ -129,16 +149,51 @@ function NoteEditor({ initialNote, onClose, onSave }: Props) {
     recognition.onerror = () => setError('语音识别没有成功，请检查网络或麦克风权限。');
     recognition.onend = () => setDictating(false);
     recognitionRef.current = recognition;
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      setError('无法启动语音转写，请检查麦克风权限或改用录音。');
+      return;
+    }
     setDictating(true);
     setError('');
   }
 
-  const mediaBusy = photosBusy || recording || dictating || changing;
+  const [importing, setImporting] = useState(!!quick?.photos?.length);
+  const launched = useRef(false);
+  useEffect(() => {
+    if (!draft.ready || launched.current || !quick || initialNote) return;
+    launched.current = true;
+    if (quick.photos?.length) {
+      void optimizeAttachments(quick.photos)
+        .then((files) => {
+          const additions = files.map((file) => ({
+            id: crypto.randomUUID(),
+            type: file.type,
+            name: file.name,
+            file,
+          }));
+          draft.setField('photos', (current) => [...(current ?? []), ...additions]);
+        })
+        .catch(() => setError('未能添加照片，请从下方重新选择。'))
+        .finally(() => setImporting(false));
+    }
+    if (quick.voice && !audio && !draft.conflict) void recorder.start();
+  }, [draft.ready]);
+  const mediaBusy = importing || photosBusy || recording || dictating || changing;
   async function save() {
     if (savingRef.current || mediaBusy || !draft.ready) return;
     if (!content.trim() && !photos.length && !preview) {
       setError('请先写点文字、添加照片或录音。');
+      return;
+    }
+    if (daysFromDate(entryDate) === undefined || entryDate > today) {
+      setError('请选择今天或更早的日期。');
+      return;
+    }
+    const labels = parseTags(tags.replace(/#/g, ' '));
+    if (labels.length > tagLimit) {
+      setError('标签最多 ' + tagLimit + ' 个，请删减后保存。');
       return;
     }
     const now = Date.now();
@@ -149,15 +204,20 @@ function NoteEditor({ initialNote, onClose, onSave }: Props) {
         title.trim() ||
         cleanContent.split('\n')[0].slice(0, 24) ||
         (photos.length
-          ? '照片随记 · ' + new Date(now).toLocaleDateString('zh-CN')
+          ? '照片随记 · ' + new Date(entryDate + 'T12:00:00').toLocaleDateString('zh-CN')
           : '一段语音随记'),
       content: cleanContent,
       mood,
+      entryDate,
+      place: place.trim() || undefined,
+      weather: weather || undefined,
+      tags: labels.length ? labels : undefined,
+      favorite: favorite || undefined,
       photos: photos.map(({ id, name, type }) => ({ id, name, type })),
       audio: preview
         ? { id: preview.id, name: preview.name, type: preview.type, seconds: preview.seconds }
         : undefined,
-      createdAt: initialNote?.createdAt || now,
+      createdAt: initialNote?.createdAt ?? now,
       updatedAt: initialNote ? now : undefined,
     };
     savingRef.current = true;
@@ -197,17 +257,37 @@ function NoteEditor({ initialNote, onClose, onSave }: Props) {
       onSave={() => void save()}
       saveLabel="保存随记"
       canSave={!!(content.trim() || photos.length || preview) && !mediaBusy}
-      busy={saving || changing || dictating || photosBusy}
+      busy={saving || changing || dictating || photosBusy || importing}
+      suspended={photosBusy}
       preventDiscard={recording}
       error={error}
       title={initialNote ? '编辑随记' : '写随记'}
     >
-      <Fieldset variant="unstyled" disabled={saving || !draft.ready}>
+      <Fieldset variant="unstyled" disabled={saving || !draft.ready || importing}>
         <Stack gap="md">
+          <div className="journal-moods" role="group" aria-label="心情">
+            {moods.map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={value}
+                aria-pressed={value === mood}
+                onClick={() => setMood(value)}
+              >
+                <span aria-hidden="true">{moodIcons[value]}</span>
+                {value}
+              </button>
+            ))}
+          </div>
+          {importing && (
+            <Text size="sm" role="status">
+              正在添加照片…
+            </Text>
+          )}
           <Textarea
             label="想说的话"
             placeholder="写点什么…"
-            minRows={4}
+            minRows={3}
             autosize
             value={content}
             onChange={(event) => setContent(event.currentTarget.value)}
@@ -295,23 +375,46 @@ function NoteEditor({ initialNote, onClose, onSave }: Props) {
             label="添加照片"
             onBusyChange={setPhotosBusy}
           />
+          <div className="journal-date-fields">
+            <TextInput
+              type="date"
+              label="随记日期"
+              max={today}
+              value={entryDate}
+              onChange={(e) => draft.setField('entryDate', e.currentTarget.value)}
+            />
+            <NativeSelect
+              label="天气"
+              value={weather}
+              data={[{ value: '', label: '不记录' }, ...weatherOptions]}
+              onChange={(e) => draft.setField('weather', e.currentTarget.value)}
+            />
+          </div>
+          <TextInput
+            label="地点（选填）"
+            placeholder="手动填写，例如 家附近的公园"
+            value={place}
+            onChange={(e) => draft.setField('place', e.currentTarget.value)}
+          />
+          <TextInput
+            label="标签（选填）"
+            placeholder="旅行、美食、家人，用逗号分隔"
+            value={tags}
+            onChange={(e) => draft.setField('tags', e.currentTarget.value)}
+          />
+          <Checkbox
+            label="收藏这篇随记"
+            checked={favorite}
+            onChange={(e) => draft.setField('favorite', e.currentTarget.checked)}
+          />
           <details className="editor-options">
-            <summary>标题与心情</summary>
+            <summary>自定义标题</summary>
             <Stack gap="sm">
               <TextInput
                 label="标题（选填）"
                 placeholder="不填会自动取正文第一句"
                 value={title}
                 onChange={(event) => setTitle(event.currentTarget.value)}
-              />
-              <SegmentedControl
-                aria-label="心情"
-                fullWidth
-                size="xs"
-                color="pine"
-                value={`${moodData.find((item) => item.endsWith(mood))}`}
-                onChange={(value) => setMood(moodFromLabel(value))}
-                data={moodData}
               />
             </Stack>
           </details>

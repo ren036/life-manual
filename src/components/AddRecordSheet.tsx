@@ -1,3 +1,5 @@
+import { WarrantyFields } from './WarrantyFields';
+import { cleanWarranty, validWarranty } from '../documentCabinet';
 import { EditConflict } from '../storage/revisions';
 import { screenshotTitle } from '../recipes';
 import {
@@ -7,6 +9,7 @@ import {
   Chip,
   Fieldset,
   Group,
+  NativeSelect,
   Stack,
   Textarea,
   TextInput,
@@ -23,6 +26,7 @@ import { appendRecognizedText, newLines, type RecipeText } from '../recognizedTe
 import { AttachmentPicker } from './AttachmentPicker';
 import type {
   AddMode,
+  Warranty,
   Attachment,
   DocumentItem,
   DraftAttachment,
@@ -35,6 +39,7 @@ interface Props {
   open: boolean;
   mode: AddMode;
   initialItem?: SavedItem;
+  initialCategory?: string;
   onClose: () => void;
   onSave: (item: SavedItem, files: PendingAttachment[]) => Promise<void>;
 }
@@ -62,11 +67,16 @@ export function AddRecordSheet(props: Props) {
   ) : null;
 }
 
-function initialDraft(record?: SavedItem) {
+const sensitive = (category: string) => ['证件资料', '医疗健康'].includes(category);
+function initialDraft(record?: SavedItem, initialCategory = '') {
+  const doc = record && 'important' in record ? record : undefined;
   return {
     title: record?.title || '',
     detail: record ? ('description' in record ? record.description : record.notes) : '',
-    category: record?.category || '',
+    category: record?.category || initialCategory,
+    masked: record ? !!doc?.masked : sensitive(initialCategory),
+    pinned: !!doc?.pinned,
+    warranty: doc?.warranty ?? ({} as Warranty),
     ingredients: record && 'ingredients' in record ? record.ingredients.join('\n') : '',
     tags: (record?.tags || []).join('，'),
     expiryDate: record && 'expiryDate' in record ? record.expiryDate || '' : '',
@@ -79,11 +89,11 @@ function initialDraft(record?: SavedItem) {
       []) as DraftStep[],
   };
 }
-function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
+function RecordEditor({ mode, initialItem, initialCategory, onClose, onSave }: Props) {
   // 保留旧草稿键末尾的分隔符及版本对象，以便继续编辑升级前的草稿。
   const draft = useEditorDraft(
     mode + ':' + (initialItem?.id || 'new') + ':',
-    initialDraft(initialItem),
+    initialDraft(initialItem, initialCategory),
     { initialItem },
     initialItem ? { store: mode, id: initialItem.id } : undefined,
   );
@@ -96,6 +106,9 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
     expiryDate,
     ocrText,
     important,
+    masked = false,
+    pinned = false,
+    warranty = {},
     favorite,
     coverId,
     files,
@@ -206,6 +219,10 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
     setOcrOpen(false);
   }
   async function submit() {
+    if (mode === 'documents' && !validWarranty(cleanWarranty(warranty))) {
+      setError('请核对购买日期和价格，金额最多 12 位整数和 2 位小数。');
+      return;
+    }
     if (parseTags(tags).length > tagLimit) {
       setError('标签最多 ' + tagLimit + ' 个，请删减后保存。');
       if (moreOptions.current) moreOptions.current.open = true;
@@ -261,6 +278,9 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
           description: detail.trim(),
           category: category.trim() || '其他',
           important,
+          pinned: pinned || undefined,
+          masked: masked || undefined,
+          warranty: cleanWarranty(warranty),
           expiryDate: expiryDate || undefined,
           ocrText: ocrText.trim() || undefined,
           date: initialItem?.date ?? '刚刚',
@@ -383,7 +403,7 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
       saveLabel={initialItem ? '保存修改' : '保存'}
       canSave={!!(title.trim() || fallbackTitle) && !attachmentBusy}
       busy={saving || attachmentBusy}
-      suspended={ocrOpen}
+      suspended={ocrOpen || attachmentBusy}
       error={error}
       onClose={close}
       title={
@@ -407,7 +427,44 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
             description={fallbackTitle && !title.trim() ? '留空将使用默认菜名' : undefined}
             radius="md"
           />
+          {mode === 'documents' && (
+            <>
+              <NativeSelect
+                label="资料分类"
+                data={categoryOptions('documents', initialItem?.category)}
+                value={category || '其他'}
+                onChange={(event) => {
+                  const next = event.currentTarget.value;
+                  setCategory(next);
+                  if (!initialItem && sensitive(next)) draft.setField('masked', true);
+                }}
+              />
+              <Group gap="md">
+                <Checkbox
+                  label="常用置顶"
+                  checked={pinned}
+                  onChange={(e) => draft.setField('pinned', e.currentTarget.checked)}
+                />
+                <Checkbox
+                  label="重要资料"
+                  checked={important}
+                  onChange={(e) => setImportant(e.currentTarget.checked)}
+                />
+                <Checkbox
+                  label="隐私遮挡"
+                  checked={masked}
+                  onChange={(e) => draft.setField('masked', e.currentTarget.checked)}
+                />
+              </Group>
+              {masked && (
+                <small className="mask-hint">
+                  仅按标题和分类搜索，列表隐藏正文和缩略图。文件与备份未加密。
+                </small>
+              )}
+            </>
+          )}
           <AttachmentPicker
+            scanTitle={mode === 'documents' ? title : undefined}
             files={files}
             onBusyChange={(busy) => pickerBusy('main', busy)}
             onChange={(next) => {
@@ -490,7 +547,7 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
             <details className="editor-options">
               <summary>{ocrText ? '查看或编辑识别文字' : '手动补充识别文字'}</summary>
               <Textarea
-                label="识别文字（可编辑，会参与搜索）"
+                label={masked ? '识别文字（遮挡时不参与搜索）' : '识别文字（可编辑，会参与搜索）'}
                 value={ocrText}
                 onChange={(event) => setOcrText(event.currentTarget.value)}
                 minRows={4}
@@ -498,8 +555,17 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
               />
             </details>
           )}
+          {mode === 'documents' && (
+            <WarrantyFields
+              category={category}
+              value={warranty}
+              onChange={(next) => draft.setField('warranty', next)}
+              date={expiryDate}
+              onDate={setExpiryDate}
+            />
+          )}
           <details className="editor-options" ref={moreOptions}>
-            <summary>{mode === 'recipes' ? '备注、分类与收藏' : '分类、到期日与操作步骤'}</summary>
+            <summary>{mode === 'recipes' ? '备注、分类与收藏' : '标签与操作步骤'}</summary>
             <Stack gap="md">
               {mode === 'recipes' && (
                 <Textarea
@@ -512,31 +578,23 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
                 />
               )}
               <Stack gap="sm" component="section" aria-label="分类与标签">
-                {mode === 'documents' && (
-                  <TextInput
-                    type="date"
-                    label="到期日期或保修期（可选）"
-                    value={expiryDate}
-                    onInput={(e) => setExpiryDate(e.currentTarget.value)}
-                    onChange={(e) => setExpiryDate(e.currentTarget.value)}
-                    radius="md"
-                  />
+                {mode === 'recipes' && (
+                  <fieldset className="editor-categories">
+                    <legend>分类</legend>
+                    <Chip.Group
+                      value={category || (mode === 'recipes' ? '家常菜' : '其他')}
+                      onChange={setCategory}
+                    >
+                      <Group gap="xs">
+                        {categoryOptions(mode, category).map((option) => (
+                          <Chip key={option} value={option} size="sm">
+                            {option}
+                          </Chip>
+                        ))}
+                      </Group>
+                    </Chip.Group>
+                  </fieldset>
                 )}
-                <fieldset className="editor-categories">
-                  <legend>分类</legend>
-                  <Chip.Group
-                    value={category || (mode === 'recipes' ? '家常菜' : '其他')}
-                    onChange={setCategory}
-                  >
-                    <Group gap="xs">
-                      {categoryOptions(mode, category).map((option) => (
-                        <Chip key={option} value={option} size="sm">
-                          {option}
-                        </Chip>
-                      ))}
-                    </Group>
-                  </Chip.Group>
-                </fieldset>
                 <TextInput
                   label="标签（可选）"
                   value={tags}
@@ -549,14 +607,6 @@ function RecordEditor({ mode, initialItem, onClose, onSave }: Props) {
                     checked={favorite}
                     onChange={(e) => setFavorite(e.currentTarget.checked)}
                     label="收藏这道菜"
-                    radius="sm"
-                  />
-                )}
-                {mode === 'documents' && (
-                  <Checkbox
-                    checked={important}
-                    onChange={(e) => setImportant(e.currentTarget.checked)}
-                    label="标记为重要资料"
                     radius="sm"
                   />
                 )}

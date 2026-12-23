@@ -236,7 +236,10 @@
     100%,
     max(
       180px,
-      calc((100dvh - 340px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 0.75)
+      calc(
+        (100dvh - 360px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) *
+          var(--camera-ratio, 0.75)
+      )
     )
   );
   margin: auto;
@@ -428,7 +431,10 @@
       100%,
       max(
         198px,
-        calc((100dvh - 306px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 0.75)
+        calc(
+          (100dvh - 339px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) *
+            var(--camera-ratio, 0.75)
+        )
       )
     );
   }
@@ -470,7 +476,7 @@
   }
   .camera-frame,
   .viewfinder:has(.camera-status) .camera-frame {
-    width: min(40vw, calc(75dvh - 52px));
+    width: min(40vw, calc((100dvh - 72px) * var(--camera-ratio, 0.75)));
     margin: 0;
   }
   .camera-options {
@@ -969,5 +975,389 @@ button.photo-cache {
   }
   .photo-page .photo-buttons svg {
     display: none;
+  }
+}
+
+.photo-shortcuts,
+.practice-choices,
+.photo-session .study-action:not([hidden]) {
+  display: grid;
+  gap: 10px;
+}
+.photo-shortcuts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+.photo-shortcuts button,
+.practice-open,
+.plan-toggle {
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+.photo-shortcuts button,
+.plan-toggle,
+.plan-offline,
+.practice-heading,
+.practice-row,
+.practice-open,
+.practice-open > span {
+  display: flex;
+  align-items: center;
+}
+.photo-shortcuts button {
+  min-height: 48px;
+  border: 1px solid var(--app-line);
+  border-radius: 16px;
+  justify-content: center;
+  gap: 7px;
+  background: var(--app-surface);
+  color: var(--app-ink);
+  font-weight: 600;
+  font-size: 15px;
+}
+.photo-shortcuts button svg {
+  color: #437a99;
+  flex-shrink: 0;
+}
+.photo-shortcuts button:nth-child(2) svg {
+  color: var(--app-accent);
+}
+.photo-shortcuts button:last-child svg {
+  color: #58917c;
+}
+.photo-shortcuts button small {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 12px;
+}
+.photo-shortcuts button:hover,
+.plan-offline,
+.practice-hint {
+  background: var(--app-accent-soft);
+}
+.photo-tools-body {
+  max-width: 630px;
+  margin-inline: auto;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+}
+.photo-tools-body p,
+.photo-tools-body small,
+.practice-empty {
+  font-size: 13px;
+  color: var(--app-muted);
+  line-height: 1.6;
+}
+.photo-tools-body .practice-hint {
+  color: var(--app-ink);
+  padding: 12px 14px;
+  border-radius: 14px;
+  margin: 12px 0;
+}
+.practice-choices {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+}
+.practice-heading,
+.plan-offline {
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.plan-offline {
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.practice-row {
+  gap: 8px;
+  padding: 13px 0;
+  border-top: 1px solid var(--app-line);
+}
+.practice-empty {
+  text-align: center;
+  padding: 32px 10px;
+}
+.practice-open {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.practice-open:disabled {
+  cursor: default;
+}
+.practice-open > span {
+  flex: 0 0 clamp(78px, 21vw, 116px);
+  position: relative;
+  aspect-ratio: 4/5;
+  border-radius: 14px;
+  overflow: hidden;
+  justify-content: center;
+  background: var(--app-accent-soft);
+}
+.practice-open img,
+.practice-open .attachment-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.practice-open strong {
+  display: -webkit-box;
+  font-size: 15px;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.practice-open small {
+  color: var(--app-accent);
+  font-size: 12px;
+}
+.practice-open p {
+  margin: 4px 0 0;
+}
+.plan-toggle {
+  font-size: 13px;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--app-accent);
+}
+.plan-toggle[aria-pressed='true'] {
+  color: var(--app-muted);
+}
+.photo-session .photo-study:not([data-enlarged]) .study-action {
+  grid-template-columns: auto 1fr;
+}
+.photo-session .photo-study[data-enlarged] .study-action {
+  display: none;
+}
+.study-tip[data-focus] {
+  border-radius: 14px;
+  padding: 10px;
+  background: var(--app-accent-soft);
+}
+.study-related .attachment-preview {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.photo-session .camera-switches {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-top: 6px;
+}
+.photo-session .camera-switches button:not(.mantine-Button-root) {
+  min-height: 38px;
+  flex: 1;
+  background: #ffffff14;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.camera-options .overlay-settings {
+  min-height: 40px;
+  margin: 0 0 4px;
+  justify-content: center;
+}
+.camera-options .overlay-settings label {
+  justify-content: center;
+}
+.camera-options .overlay-settings small {
+  font-size: 12px;
+  color: #c8c1b9;
+}
+.camera-frame .photo-ghost[data-mini] {
+  inset: 10px 10px auto auto;
+  width: 26%;
+  height: auto;
+  max-height: 38%;
+  border: 2px solid #fff;
+  border-radius: 10px;
+  background: #1c1814;
+}
+.photo-thirds[data-grid='中线'] {
+  background:
+    linear-gradient(90deg, transparent calc(50% - 0.5px), #fffc 50%, transparent calc(50% + 0.5px)),
+    linear-gradient(transparent calc(50% - 0.5px), #fffc 50%, transparent calc(50% + 0.5px));
+}
+.photo-thirds[data-grid='对角'] {
+  background:
+    linear-gradient(
+      to top right,
+      transparent calc(50% - 0.6px),
+      #fffc 50%,
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      to bottom right,
+      transparent calc(50% - 0.6px),
+      #fffc 50%,
+      transparent calc(50% + 0.6px)
+    );
+}
+.shot-comparison {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  gap: 3px;
+}
+.shot-images {
+  position: relative;
+  overflow: hidden;
+  border-radius: 15px;
+  background: #292623;
+  max-width: 100%;
+}
+.shot-images img {
+  display: block;
+  max-height: calc(100dvh - 320px);
+  min-height: 120px;
+  border-radius: 0;
+}
+.shot-images .shot-reference {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #201f1e;
+}
+.shot-images span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: white;
+  box-shadow: 0 0 6px #0006;
+}
+.shot-images span:after {
+  content: '↔';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  color: #282620;
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
+  text-align: center;
+  line-height: 30px;
+}
+.shot-images input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+}
+.shot-images:focus-within {
+  outline: 2px solid var(--photo-hl);
+  outline-offset: 2px;
+}
+.photo-result {
+  gap: 10px;
+}
+.photo-result .shot-more button {
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.photo-tools-body .plan-toggle {
+  min-width: 54px;
+}
+.photo-tools-body .plan-toggle[aria-pressed='true']:has(svg:only-child) {
+  color: var(--app-muted);
+}
+.photo-tools-body .library-tabs button {
+  min-height: 44px;
+  padding-inline: 12px;
+}
+@media (max-width: 390px) {
+  .photo-result .shot-more button {
+    padding-inline: 10px;
+  }
+  .photo-result .shot-more .mantine-Button-section {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .photo-page .book-cover[data-illustrated] {
+    min-height: 142px;
+    margin-bottom: 15px;
+    padding-block: 15px;
+  }
+  .photo-page .book-cover[data-illustrated] .page-heading {
+    gap: 12px;
+  }
+  .photo-shortcuts {
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .photo-shortcuts button {
+    gap: 4px;
+    font-size: 13px;
+    min-height: 44px;
+    border-radius: 14px;
+  }
+  .photo-shortcuts button small {
+    font-size: 11px;
+    padding: 1px 4px;
+  }
+  .photo-session .study-action .mantine-Button-root {
+    padding-inline: 15px;
+  }
+  .photo-session .camera-options p {
+    font-size: 13px;
+    margin: 2px auto;
+  }
+}
+@media (max-width: 370px) {
+  .photo-shortcuts button {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .photo-shortcuts button:nth-child(2):has(small) svg {
+    display: none;
+  }
+  .practice-open {
+    gap: 8px;
+  }
+  .practice-open > span {
+    flex-basis: 67px;
+  }
+  .photo-session .camera-switches button:not(.mantine-Button-root) {
+    font-size: 12px;
+  }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .photo-session .camera-switches button:not(.mantine-Button-root) {
+    min-height: 33px;
+  }
+  .shot-images img {
+    max-height: 54dvh;
+  }
+  .photo-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-content: center;
+  }
+  .shot-comparison {
+    grid-row: span 4;
   }
 }
