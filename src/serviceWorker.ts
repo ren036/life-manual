@@ -5,17 +5,23 @@ const updateListeners = new Set<UpdateListener>();
 let waitingWorker: ServiceWorker | null = null;
 let updateRequested = false;
 const watchedWorkers = new WeakSet<ServiceWorker>();
+const watchedRegistrations = new WeakSet<ServiceWorkerRegistration>();
+let checking: Promise<boolean> | undefined;
 
 function applyWaitingUpdate() {
   if (!waitingWorker) return;
+  // Another window can activate an update while this page still has the old JS.
+  if (waitingWorker.state === 'activated' || waitingWorker === navigator.serviceWorker.controller) {
+    window.location.reload();
+    return;
+  }
   updateRequested = true;
   waitingWorker.postMessage({ type: 'SKIP_WAITING' });
 }
 
-function announceUpdate(worker: ServiceWorker) {
-  // WebKit may already report the first install as controller before statechange fires.
-  const current = navigator.serviceWorker.controller;
-  if (!current || current === worker || current.scriptURL === worker.scriptURL) return;
+function announceUpdate(worker: ServiceWorker, manual = false) {
+  const build = new URL(worker.scriptURL).searchParams.get('v');
+  if (!build || build === __DEPLOYED_AT__ || (!manual && worker === waitingWorker)) return;
   waitingWorker = worker;
   updateListeners.forEach((listener) => listener(applyWaitingUpdate));
 }
@@ -39,35 +45,58 @@ function unregisterLegacyReminders(registration: ServiceWorkerRegistration) {
   void periodicSync?.unregister('life-manual-reminders').catch(() => undefined);
 }
 
-async function latestDeploymentVersion(manual: boolean) {
+async function latestDeploymentVersion() {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const response = await fetch(`/version.json?t=${Date.now()}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
     if (!response.ok) throw Error('版本检查失败');
     const value = (await response.json()) as { deployedAt?: unknown };
     if (typeof value.deployedAt !== 'string' || !value.deployedAt) throw Error('缺少构建时间');
     return value.deployedAt;
-  } catch (error) {
-    if (manual) throw error;
-    return __DEPLOYED_AT__;
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 
-export async function checkForUpdate(manual = false) {
-  const deployedAt = await latestDeploymentVersion(manual);
-  const registration = await navigator.serviceWorker.register(
-    `/service-worker.js?v=${encodeURIComponent(deployedAt)}`,
-    { updateViaCache: 'none' },
+async function inspectDeployment(manual: boolean) {
+  const service = navigator.serviceWorker;
+  const existing = await service.getRegistration();
+  if (existing?.waiting) announceUpdate(existing.waiting, manual);
+  // A failed probe must not re-register an old build over a pending upgrade.
+  const deployedAt = await latestDeploymentVersion();
+  const url = new URL(
+    '/service-worker.js?v=' + encodeURIComponent(deployedAt),
+    window.location.origin,
   );
-  unregisterLegacyReminders(registration);
+  const candidate = existing?.installing ?? existing?.waiting ?? existing?.active;
+  const registration =
+    existing && candidate?.scriptURL === url.href
+      ? existing
+      : await service.register(url.href, { updateViaCache: 'none' });
 
-  if (registration.waiting && navigator.serviceWorker.controller) {
-    announceUpdate(registration.waiting);
+  if (!watchedRegistrations.has(registration)) {
+    watchedRegistrations.add(registration);
+    unregisterLegacyReminders(registration);
+    registration.addEventListener('updatefound', () => {
+      if (registration.installing) watchInstallingWorker(registration.installing);
+    });
   }
   if (registration.installing) watchInstallingWorker(registration.installing);
-  registration.addEventListener('updatefound', () => {
-    if (registration.installing) watchInstallingWorker(registration.installing);
-  });
+  if (registration.waiting) announceUpdate(registration.waiting);
+  if (registration.active?.scriptURL === url.href && registration.active.state === 'activated')
+    announceUpdate(registration.active, manual);
   return deployedAt !== __DEPLOYED_AT__ || !!registration.waiting;
+}
+
+export function checkForUpdate(manual = false) {
+  checking ??= inspectDeployment(manual).finally(() => {
+    checking = undefined;
+  });
+  return checking;
 }
 
 export function onAppUpdateAvailable(listener: UpdateListener) {
@@ -82,12 +111,34 @@ export function registerServiceWorker() {
   if (import.meta.env.DEV || !('serviceWorker' in navigator)) return;
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!updateRequested) return;
-    updateRequested = false;
-    window.location.reload();
+    if (updateRequested) {
+      updateRequested = false;
+      window.location.reload();
+    } else if (navigator.serviceWorker.controller) {
+      announceUpdate(navigator.serviceWorker.controller);
+    }
   });
 
-  const check = () => void checkForUpdate().catch(() => undefined);
-  window.addEventListener('load', check);
+  // An installed app can stay alive across many launches with no new load event.
+  let lastCheck = 0;
+  let timer: number | undefined;
+  const check = () => {
+    window.clearTimeout(timer);
+    if (document.hidden || !navigator.onLine) return;
+    lastCheck = Date.now();
+    timer = window.setTimeout(check, 5 * 60_000);
+    void checkForUpdate().catch(() => undefined);
+  };
+  const onFocus = () => {
+    // Focus usually follows visibilitychange, and can also fire for every dialog.
+    if (Date.now() - lastCheck >= 10_000) check();
+  };
+  document.addEventListener('visibilitychange', check);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) check();
+  });
+  window.addEventListener('focus', onFocus);
   window.addEventListener('online', check);
+  window.addEventListener('offline', () => window.clearTimeout(timer));
+  check();
 }
