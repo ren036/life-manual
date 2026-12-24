@@ -4,51 +4,108 @@ const CACHE_NAME = `life-manual-${BUILD_VERSION}`;
 const GALLERY_CACHE = 'life-manual-gallery-v1';
 const isPhoto = (path) => /^\/gallery\/\d+\.webp$/.test(path);
 const INDEX = '/offline-assets.json';
-async function download(path, signal) {
-  const response = await fetch(path, { cache: 'reload', signal });
+function validate(path, response) {
   const type = response.headers.get('content-type') || '';
   if (
     !response.ok ||
     (path !== '/' && type.includes('text/html')) ||
     (/\.m?js$/.test(path) && !type.includes('javascript')) ||
     (path.endsWith('.css') && !type.includes('text/css')) ||
-    (isPhoto(path) && !type.startsWith('image/'))
+    ((isPhoto(path) || path.startsWith('/icons/')) && !type.startsWith('image/'))
   )
     throw Error('资源不可用 ' + path);
   return response;
 }
 
+// A slow, still flowing script should not restart from byte zero every 12 seconds.
+async function download(path, consume, { fresh = false, required = true } = {}) {
+  const controller = new AbortController();
+  const url = fresh ? path + '?build=' + encodeURIComponent(BUILD_VERSION) : path;
+  let timer;
+  function resetDeadline() {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), required ? 12000 : 60000);
+  }
+  resetDeadline();
+  try {
+    const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+    validate(path, response);
+    // Keep the original response (including its URL and headers) for Cache Storage.
+    // Only monitor small application bundles. Large optional files stream directly to cache.
+    if (required && path.startsWith('/assets/') && response.body) {
+      const reader = response.clone().body.getReader();
+      resetDeadline();
+      while (!(await reader.read()).done) resetDeadline();
+    }
+    return await consume(response);
+  } catch (error) {
+    if (controller.signal.aborted) throw Error('下载超时 ' + path);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function retry(operation) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await operation();
+      return await operation(attempt);
     } catch (error) {
-      if (attempt === 2) throw error;
+      if (attempt === 2 || error.name === 'QuotaExceededError') throw error;
       await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
     }
   }
 }
 
-async function fill(cache, paths, required = false, entry, signal) {
+async function notify(data) {
+  if (!self.clients) return;
+  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const client of clients)
+    client.postMessage({ type: 'UPDATE_PROGRESS', version: BUILD_VERSION, ...data });
+}
+
+async function fill(cache, paths, required = false, entry, progress) {
   const present = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
   const queue = paths.filter((path) => !present.has(path));
+  const active = self.registration?.active;
+  const previous = active && new URL(active.scriptURL).searchParams.get('v');
+  let done = paths.length - queue.length;
+  progress?.(done, paths.length);
   async function worker() {
-    while (queue.length && !signal?.aborted) {
+    while (queue.length) {
       const path = queue.shift();
-      async function save() {
-        const response = await download(path, signal);
-        if (path === '/' && !(await response.clone().text()).includes(entry))
-          throw Error('版本不匹配');
-        await cache.put(path, response);
+      async function save(attempt) {
+        // Only Vite's content-hashed files are safe to copy from the active build.
+        if (!attempt && previous && previous !== BUILD_VERSION && path.startsWith('/assets/')) {
+          const cached = await caches.match(path, {
+            cacheName: 'life-manual-' + previous,
+            ignoreVary: true,
+          });
+          if (cached) return cache.put(path, validate(path, cached));
+        }
+        await download(
+          path,
+          async (response) => {
+            if (path === '/' && !(await response.clone().text()).includes(entry))
+              throw Error('版本不匹配');
+            await cache.put(path, response);
+          },
+          { required },
+        );
       }
-      if (required) await retry(save);
-      else await save().catch(() => {}); // Optional resources can be completed from Settings.
+      if (required) {
+        await retry(save);
+        progress?.(++done, paths.length);
+      } else await save().catch(() => {}); // Optional resources can be completed from Settings.
     }
   }
   await Promise.all(Array.from({ length: 6 }, worker));
 }
-async function cacheAppShell() {
+async function cacheExtras() {
   const cache = await caches.open(CACHE_NAME);
+  const index = await cache.match(INDEX);
+  if (!index) return;
+  const manifest = await index.json();
   const illustrations = [
     'recipe',
     'document',
@@ -67,23 +124,35 @@ async function cacheAppShell() {
     'sit',
     'turn',
   ].map((name) => '/studio/' + name + '.webp');
-  // The HTML and build manifest must refer to the same release before activation.
-  const manifest = await retry(async () => (await download(INDEX)).json());
-  const response = await retry(() => download('/'));
-  const html = await response.clone().text();
-  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"#]+)"/g)].map((match) => match[1]);
-  if (manifest.version !== BUILD_VERSION || !assets.includes(manifest.entry))
-    throw Error('版本不匹配');
-  const core = [
-    '/',
-    ...new Set([
-      ...assets,
-      ...(manifest.deferred ?? []),
-      ...(manifest.icons ?? []),
-      '/manifest.webmanifest',
-    ]),
-  ];
-  await fill(cache, core.slice(1), true);
+  await fill(cache, [
+    ...(manifest.icons ?? []),
+    '/manifest.webmanifest',
+    ...illustrations,
+    ...manifest.reader,
+  ]);
+}
+
+async function cacheAppShell() {
+  const cache = await caches.open(CACHE_NAME);
+  // A CDN may briefly serve HTML and a manifest from different deployments.
+  const { manifest, response, assets } = await retry(async (attempt) => {
+    const [manifest, page] = await Promise.all([
+      download(INDEX, (res) => res.json(), { fresh: attempt > 0 }),
+      download('/', async (res) => ({ response: res, html: await res.clone().text() }), {
+        fresh: attempt > 0,
+      }),
+    ]);
+    const assets = [...page.html.matchAll(/(?:src|href)="(\/assets\/[^"#]+)"/g)].map(
+      (match) => match[1],
+    );
+    if (manifest.version !== BUILD_VERSION || !assets.includes(manifest.entry))
+      throw Error('版本不匹配');
+    return { manifest, response: page.response, assets };
+  });
+  const core = ['/', ...new Set([...assets, ...(manifest.deferred ?? [])])];
+  await fill(cache, core.slice(1), true, manifest.entry, (done, total) => {
+    void notify({ done, total }).catch(() => {});
+  });
   await cache.put('/', response);
   await cache.put(
     INDEX,
@@ -91,14 +160,6 @@ async function cacheAppShell() {
       headers: { 'Content-Type': 'application/json' },
     }),
   );
-  // Optional previews must not hold an otherwise usable update in "installing".
-  const optional = new AbortController();
-  const timeout = setTimeout(() => optional.abort(), 8000);
-  try {
-    await fill(cache, [...manifest.reader, ...illustrations], false, undefined, optional.signal);
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 async function repair(group) {
@@ -111,11 +172,31 @@ async function repair(group) {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(cacheAppShell());
+  event.waitUntil(
+    cacheAppShell().catch(async (error) => {
+      const reason =
+        error.name === 'QuotaExceededError'
+          ? 'storage'
+          : error.message === '版本不匹配'
+            ? 'version'
+            : error.message.startsWith('下载超时')
+              ? 'timeout'
+              : 'download';
+      await notify({ reason }).catch(() => {});
+      throw error;
+    }),
+  );
 });
 
+let extras;
 self.addEventListener('message', (event) => {
   const { type, group } = event.data ?? {};
+  if (type === 'CACHE_EXTRAS') {
+    extras ??= cacheExtras().finally(() => {
+      extras = undefined;
+    });
+    event.waitUntil(extras);
+  }
   if (type === 'CACHE_RESOURCES') {
     event.waitUntil(
       repair(group).then(

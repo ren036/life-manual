@@ -94,7 +94,11 @@ export function AboutApp() {
                 {status.error}
               </Text>
             ) : phase === 'downloading' ? (
-              <Text size="sm">发现更新，正在下载并校验资源…</Text>
+              <Text size="sm">
+                {status.progress
+                  ? `已准备 ${status.progress.done} / ${status.progress.total} 个核心资源`
+                  : '发现更新，正在获取资源清单…'}
+              </Text>
             ) : phase === 'ready' ? (
               <Text size="sm">新版已就绪，刷新前请保存正在填写的内容。</Text>
             ) : null}

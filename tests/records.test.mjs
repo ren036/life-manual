@@ -1301,15 +1301,29 @@ function offlineInstall({
   version = 'current',
   brokenImage = false,
   slowImage = false,
+  stalled = 0,
+  reuse = false,
+  stalePage = false,
 } = {}) {
   const events = {};
+  const requests = [];
+  const messages = [];
   const stores = new Map();
   let attempts = 0;
   const self = {
     location: { href: 'https://localhost/service-worker.js?v=current' },
+    clients: { matchAll: async () => [{ postMessage: (data) => messages.push(data) }] },
+    registration: reuse
+      ? { active: { scriptURL: 'https://localhost/service-worker.js?v=old' } }
+      : {},
     addEventListener: (name, cb) => (events[name] = cb),
   };
   const caches = {
+    match: async (path, options) => {
+      assert.equal(options.cacheName, 'life-manual-old');
+      if (path === '/assets/styles.css')
+        return new Response('cached', { headers: { 'content-type': 'text/css' } });
+    },
     open: async (name) => {
       if (!stores.has(name)) stores.set(name, new Map());
       const data = stores.get(name);
@@ -1321,7 +1335,9 @@ function offlineInstall({
       };
     },
   };
-  const fetch = async (path, { signal } = {}) => {
+  const fetch = async (url, { signal } = {}) => {
+    requests.push(url);
+    const path = url.split('?')[0];
     if (slowImage && path.startsWith('/studio/')) {
       return new Promise((_, reject) =>
         signal.addEventListener('abort', () => reject(Error('timeout'))),
@@ -1331,16 +1347,22 @@ function offlineInstall({
       return Response.json({
         version,
         entry: '/assets/main.js',
-        reader: [],
+        reader: ['/assets/pdf.js'],
+        icons: ['/icons/cat.png'],
         deferred: ['/assets/PhotoPage.js', '/assets/photo-index.js'],
         gallery: ['/gallery/1.webp'],
       });
+    if (stalePage && url === '/') return new Response('<script src="/assets/old.js"></script>');
     if (path === '/')
       return new Response(
         '<script src="/assets/main.js"></script><link href="/assets/styles.css">',
       );
     if (path === '/assets/main.js') {
-      if (++attempts <= failures) return new Response('offline', { status: 503 });
+      if (++attempts <= stalled)
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(Error('aborted'))),
+        );
+      if (attempts <= failures) return new Response('offline', { status: 503 });
       return new Response('app()', { headers: { 'content-type': 'application/javascript' } });
     }
     if (path.endsWith('.js'))
@@ -1364,7 +1386,12 @@ function offlineInstall({
   });
   let pending;
   events.install({ waitUntil: (promise) => (pending = promise) });
-  return { pending, stores, attempts: () => attempts };
+  const extras = () => {
+    let task;
+    events.message({ data: { type: 'CACHE_EXTRAS' }, waitUntil: (promise) => (task = promise) });
+    return task;
+  };
+  return { pending, stores, attempts: () => attempts, requests, messages, extras };
 }
 
 test('主程序暂时下载失败会重试，安装不预下载任何实拍', async () => {
@@ -1377,12 +1404,50 @@ test('主程序暂时下载失败会重试，安装不预下载任何实拍', as
   assert.ok(!install.stores.has('life-manual-gallery-v1'));
 });
 
-test('可选插画请求超时不会阻塞已通过校验的应用更新', async () => {
+test('安装不等待图标、插画和 PDF，新版启动后再补齐可选资源', async () => {
   const install = offlineInstall({ slowImage: true });
   await install.pending;
   const cache = install.stores.get('life-manual-current');
   assert.ok(cache.has('/') && cache.has('/offline-assets.json'));
+  assert.equal(
+    install.requests.some((url) => /studio|icons|pdf/.test(url)),
+    false,
+  );
+  await install.extras();
+  assert.ok(cache.has('/icons/cat.png') && cache.has('/assets/pdf.js'));
+  assert.ok(install.requests.includes('/studio/recipe.webp'));
   assert.equal(cache.has('/studio/recipe.webp'), false);
+});
+
+test('新旧页面短暂不一致会重新取清单和首页，复用不变的静态文件', async () => {
+  const install = offlineInstall({ stalePage: true, reuse: true });
+  await install.pending;
+  assert.ok(install.requests.includes('/?build=current'));
+  assert.ok(install.requests.includes('/offline-assets.json?build=current'));
+  assert.equal(install.requests.includes('/assets/styles.css'), false);
+  assert.equal(
+    await install.stores.get('life-manual-current').get('/assets/styles.css').text(),
+    'cached',
+  );
+});
+
+test('单个请求卡住后中止并重试，核心资源齐全才报告完成', async () => {
+  const install = offlineInstall({ stalled: 1 });
+  await install.pending;
+  assert.equal(install.attempts(), 2);
+  assert.deepEqual(
+    install.messages.map(({ done }) => done),
+    [0, 1, 2, 3, 4],
+  );
+  assert.equal(install.messages.at(-1).total, 4);
+});
+
+test('持续超时不会切换版本，保留成功下载的文件供重试', async () => {
+  const install = offlineInstall({ stalled: 3 });
+  await assert.rejects(install.pending, /下载超时/);
+  assert.equal(install.messages.at(-1).reason, 'timeout');
+  const cache = install.stores.get('life-manual-current');
+  assert.ok(!cache.has('/') && cache.has('/assets/styles.css'));
 });
 
 test('核心脚本持续失败时拒绝安装，避免用不完整的版本替代旧缓存', async () => {

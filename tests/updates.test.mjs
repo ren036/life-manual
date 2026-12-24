@@ -225,3 +225,53 @@ test('手动检查区分联网失败、安装失败和下载超时，并能重�
   assert.match(api.getUpdateStatus().error, /下载时间/);
   assert.equal(result.reloads, 0);
 });
+
+test('下载进度延长等待时间，重复通知和其他构建的消息不能重置超时', async () => {
+  const { result, service, api, tick } = simulate();
+  await settle();
+  result.deployedAt = 'new';
+  await api.checkForUpdate(true);
+  const progress = (done, version = 'new') =>
+    fire(service, 'message', { data: { type: 'UPDATE_PROGRESS', version, done, total: 5 } });
+  tick(40000);
+  progress(2);
+  tick(40000);
+  assert.equal(api.getUpdateStatus().phase, 'downloading');
+  assert.equal(api.getUpdateStatus().progress.done, 2);
+  progress(2);
+  progress(3, 'other');
+  tick(60000);
+  assert.equal(api.getUpdateStatus().phase, 'failed');
+  assert.equal(result.reloads, 0);
+});
+
+test('安装失败的详细原因不会被通用提示覆盖，可重新检查', async () => {
+  const { result, service, reg, api } = simulate();
+  await settle();
+  result.deployedAt = 'new';
+  await api.checkForUpdate(true);
+  fire(service, 'message', {
+    data: { type: 'UPDATE_PROGRESS', version: 'new', reason: 'storage' },
+  });
+  reg.installing.state = 'redundant';
+  fire(reg.installing, 'statechange');
+  assert.match(api.getUpdateStatus().error, /设备可用空间不足/);
+  reg.installing = null;
+  await api.checkForUpdate(true);
+  assert.equal(api.getUpdateStatus().phase, 'downloading');
+});
+
+test('注册更新服务无响应时解除检查锁，手动重试仍可注册', async () => {
+  const { result, service, api, tick } = simulate();
+  await settle();
+  result.deployedAt = 'new';
+  const register = service.register;
+  service.register = () => new Promise(() => {});
+  const pending = api.checkForUpdate(true);
+  await settle();
+  tick(30000);
+  await assert.rejects(pending, /注册更新服务超时/);
+  service.register = register;
+  await api.checkForUpdate(true);
+  assert.equal(result.registrations, 1);
+});

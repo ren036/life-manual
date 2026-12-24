@@ -14,7 +14,13 @@ interface Deployment {
   commit?: string;
 }
 type UpdatePhase = 'idle' | 'current' | 'downloading' | 'ready' | 'applying' | 'failed';
-type UpdateStatus = { phase: UpdatePhase; website?: Deployment; error?: string };
+type Progress = { done: number; total: number };
+type UpdateStatus = {
+  phase: UpdatePhase;
+  website?: Deployment;
+  error?: string;
+  progress?: Progress;
+};
 let status: UpdateStatus = { phase: 'idle' };
 const subscribers = new Set<() => void>();
 export function subscribeToUpdates(listener: () => void) {
@@ -25,9 +31,9 @@ export function subscribeToUpdates(listener: () => void) {
 }
 export const getUpdateStatus = () => status;
 let progressTimeout: number | undefined;
-function report(phase: UpdatePhase, website?: Deployment, error?: string) {
+function report(phase: UpdatePhase, website?: Deployment, error?: string, progress?: Progress) {
   window.clearTimeout(progressTimeout);
-  status = { phase, website, error };
+  status = { phase, website, error, progress };
   if (phase === 'downloading' || phase === 'applying') {
     progressTimeout = window.setTimeout(
       () => {
@@ -44,6 +50,38 @@ function report(phase: UpdatePhase, website?: Deployment, error?: string) {
     );
   }
   subscribers.forEach((listener) => listener());
+}
+
+const updateErrors = {
+  storage: '设备可用空间不足，请腾出空间后重试。请勿清除本站数据。',
+  version: '网站正在切换版本，请稍后重新检查。',
+  timeout: '下载超时，已保留本次下载的资源，请重新检查更新。',
+  download: '新版资源安装失败，请检查网络后重试。',
+};
+
+function handleProgress(event: MessageEvent) {
+  const data = event.data;
+  if (
+    data?.type !== 'UPDATE_PROGRESS' ||
+    status.phase !== 'downloading' ||
+    data.version !== status.website?.deployedAt
+  )
+    return;
+  if (data.reason && Object.hasOwn(updateErrors, data.reason)) {
+    report('failed', status.website, updateErrors[data.reason as keyof typeof updateErrors]);
+    return;
+  }
+  const { done, total } = data;
+  if (
+    Number.isInteger(done) &&
+    Number.isInteger(total) &&
+    total > 0 &&
+    done <= total &&
+    done > (status.progress?.done ?? -1)
+  ) {
+    // Only real progress extends the inactivity timeout.
+    report('downloading', status.website, undefined, { done, total });
+  }
 }
 
 export function applyWaitingUpdate() {
@@ -122,6 +160,20 @@ async function latestDeploymentVersion(): Promise<Deployment> {
   }
 }
 
+async function registerBuild(url: string) {
+  let timeout: number | undefined;
+  try {
+    return await Promise.race([
+      navigator.serviceWorker.register(url, { updateViaCache: 'none' }),
+      new Promise<never>((_, reject) => {
+        timeout = window.setTimeout(() => reject(Error('注册更新服务超时')), 30000);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 async function inspectDeployment(manual: boolean) {
   const service = navigator.serviceWorker;
   const existing = await service.getRegistration();
@@ -143,11 +195,10 @@ async function inspectDeployment(manual: boolean) {
   if (deployedAt === __DEPLOYED_AT__) report('current', website);
   else if (candidate && candidate === waitingWorker && candidate.scriptURL === url.href)
     report('ready', website);
-  else report('downloading', website);
+  else if (status.phase !== 'downloading' || status.website?.deployedAt !== deployedAt)
+    report('downloading', website);
   const registration =
-    existing && candidate?.scriptURL === url.href
-      ? existing
-      : await service.register(url.href, { updateViaCache: 'none' });
+    existing && candidate?.scriptURL === url.href ? existing : await registerBuild(url.href);
 
   if (!watchedRegistrations.has(registration)) {
     watchedRegistrations.add(registration);
@@ -187,6 +238,15 @@ export function onAppUpdateAvailable(listener: UpdateListener) {
 
 export function registerServiceWorker() {
   if (import.meta.env.DEV || !('serviceWorker' in navigator)) return;
+
+  navigator.serviceWorker.addEventListener('message', handleProgress);
+  // Run optional downloads only after the worker is active, including on first install.
+  void navigator.serviceWorker.ready
+    ?.then(({ active }) => {
+      if (active && new URL(active.scriptURL).searchParams.get('v') === __DEPLOYED_AT__)
+        active.postMessage({ type: 'CACHE_EXTRAS' });
+    })
+    .catch(() => {});
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (updateRequested) {
