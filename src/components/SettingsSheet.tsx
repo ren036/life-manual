@@ -1,5 +1,6 @@
 import { requestPersistentStorage } from '../standalone';
 import { OfflineResources } from './OfflineResources';
+import { AboutApp } from './AboutApp';
 import { StorageReport } from './StorageReport';
 import { formatBytes } from '../storage/usage';
 import { Drawer } from './BackLayers';
@@ -287,9 +288,7 @@ export function SettingsSheet({
           onClick={onClearData}
         />
       </details>
-      <Text c="dimmed" size="xs" ta="center" pt="xs">
-        生活手册 · v{__APP_VERSION__}
-      </Text>
+      <AboutApp />
     </Stack>
   );
   return embedded ? (

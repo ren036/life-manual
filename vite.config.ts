@@ -1,10 +1,22 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import packageJson from './package.json';
 
 const deployedAt = new Date().toISOString();
+function currentCommit() {
+  try {
+    return execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return process.env.GITHUB_SHA?.slice(0, 7) || '';
+  }
+}
+const commit = currentCommit();
 
 export default defineConfig({
   plugins: [
@@ -96,13 +108,14 @@ export default defineConfig({
         this.emitFile({
           type: 'asset',
           fileName: 'version.json',
-          source: JSON.stringify({ deployedAt }),
+          source: JSON.stringify({ version: packageJson.version, commit, deployedAt }),
         });
       },
     },
   ],
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
+    __BUILD_COMMIT__: JSON.stringify(commit),
     __DEPLOYED_AT__: JSON.stringify(deployedAt),
   },
   build: {

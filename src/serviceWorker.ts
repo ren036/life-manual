@@ -39,19 +39,21 @@ function unregisterLegacyReminders(registration: ServiceWorkerRegistration) {
   void periodicSync?.unregister('life-manual-reminders').catch(() => undefined);
 }
 
-async function latestDeploymentVersion() {
+async function latestDeploymentVersion(manual: boolean) {
   try {
     const response = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (!response.ok) return __DEPLOYED_AT__;
+    if (!response.ok) throw Error('版本检查失败');
     const value = (await response.json()) as { deployedAt?: unknown };
-    return typeof value.deployedAt === 'string' ? value.deployedAt : __DEPLOYED_AT__;
-  } catch {
+    if (typeof value.deployedAt !== 'string' || !value.deployedAt) throw Error('缺少构建时间');
+    return value.deployedAt;
+  } catch (error) {
+    if (manual) throw error;
     return __DEPLOYED_AT__;
   }
 }
 
-export async function checkForUpdate() {
-  const deployedAt = await latestDeploymentVersion();
+export async function checkForUpdate(manual = false) {
+  const deployedAt = await latestDeploymentVersion(manual);
   const registration = await navigator.serviceWorker.register(
     `/service-worker.js?v=${encodeURIComponent(deployedAt)}`,
     { updateViaCache: 'none' },
@@ -65,6 +67,7 @@ export async function checkForUpdate() {
   registration.addEventListener('updatefound', () => {
     if (registration.installing) watchInstallingWorker(registration.installing);
   });
+  return deployedAt !== __DEPLOYED_AT__ || !!registration.waiting;
 }
 
 export function onAppUpdateAvailable(listener: UpdateListener) {
