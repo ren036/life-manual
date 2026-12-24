@@ -1,4 +1,5 @@
 import { resumeStandalonePage } from './resumePage';
+import { installScrollBoundary } from './scrollBoundary';
 import { themeKey } from './preferences';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -58,6 +59,7 @@ const colorSchemeManager = localStorageColorSchemeManager({
 });
 
 // 旧版本使用 #recipes/id 一类地址；HashRouter 使用 #/recipes/id。
+installScrollBoundary();
 resumeStandalonePage();
 const legacyHash = window.location.hash.slice(1);
 if (legacyHash && !legacyHash.startsWith('/')) {

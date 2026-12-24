@@ -63,7 +63,7 @@
 }
 .cooking-content {
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: contain none;
   overflow-wrap: anywhere;
 }
 .cooking-content > div {
@@ -132,6 +132,7 @@
   background: var(--app-bg);
   height: 100dvh;
   overflow: auto;
+  overscroll-behavior-y: none;
   padding: 32px 18px;
   overflow-wrap: anywhere;
   text-align: center;

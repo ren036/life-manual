@@ -1711,3 +1711,66 @@ test('横幅、方形和竖幅使用居中裁切，取景与成片比例一致',
     }
   }
 });
+
+const { installScrollBoundary } = await vite.ssrLoadModule('/src/scrollBoundary.ts');
+
+test('支持原生防回弹时不拦截触摸，兼容模式只阻止当前滚动区域向外拖动', () => {
+  const handlers = {};
+  class Area {
+    constructor(scrollTop = 0) {
+      this.scrollTop = scrollTop;
+      this.scrollHeight = 600;
+      this.clientHeight = 400;
+    }
+    closest() {
+      return null;
+    }
+  }
+  const root = new Area(100);
+  const install = (native) =>
+    runInNewContext('(' + installScrollBoundary.toString() + ')()', {
+      CSS: { supports: () => native },
+      document: {
+        scrollingElement: root,
+        addEventListener: (name, handler) => {
+          handlers[name] = handler;
+        },
+      },
+      Element: Area,
+      getComputedStyle: () => ({ overflowY: 'auto' }),
+      window: { visualViewport: { scale: 1 } },
+    });
+  install(true);
+  assert.deepEqual(handlers, {});
+  install(false);
+  const panel = new Area();
+  const start = () =>
+    handlers.touchstart({ target: panel, touches: [{ clientX: 0, clientY: 100 }] });
+  const move = (clientY, clientX = 0, count = 1) => {
+    let blocked = false;
+    handlers.touchmove({
+      cancelable: true,
+      touches: Array(count).fill({ clientX, clientY }),
+      preventDefault: () => {
+        blocked = true;
+      },
+    });
+    return blocked;
+  };
+  start();
+  assert.equal(move(140), true);
+  assert.equal(move(120), false);
+  panel.scrollTop = 200;
+  assert.equal(move(80), true);
+  assert.equal(move(95), false);
+  assert.equal(move(90, 45), false);
+  assert.equal(move(60, 45, 2), false);
+  handlers.touchcancel();
+  assert.equal(move(30), false);
+  panel.scrollHeight = panel.clientHeight;
+  root.scrollTop = 0;
+  start();
+  assert.equal(move(135), true);
+  root.scrollTop = 100;
+  assert.equal(move(160), false);
+});

@@ -25,7 +25,7 @@
   min-height: 0;
   container-type: size;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: none;
   padding: 4px var(--editor-padding) 24px;
   scroll-padding-block: 12px;
 }

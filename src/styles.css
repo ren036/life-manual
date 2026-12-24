@@ -14,9 +14,16 @@ body,
   margin: 0;
 }
 
+/* In standards mode the viewport scrolls on html. Portals scroll separately. */
+html,
+body,
+.mantine-Drawer-content,
+.mantine-Modal-content {
+  overscroll-behavior-y: none;
+}
+
 body {
   background: var(--mantine-color-gray-0);
-  overscroll-behavior-y: none;
 }
 
 button,

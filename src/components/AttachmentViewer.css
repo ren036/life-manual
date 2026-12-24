@@ -108,7 +108,7 @@
 }
 .pdf-paper {
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: contain none;
 }
 .pdf-paper canvas {
   display: block;
