@@ -73,7 +73,11 @@ function simulate() {
     fetch: async () => {
       result.checks++;
       if (result.failed) throw Error('offline');
-      return Response.json({ deployedAt: result.deployedAt });
+      return Response.json({
+        deployedAt: result.deployedAt,
+        version: result.version,
+        commit: result.commit,
+      });
     },
   });
   api.onAppUpdateAvailable((apply) => {
@@ -180,4 +184,44 @@ test('版本请求失败不会用旧版本覆盖已就绪的更新，可再次�
   result.failed = false;
   result.deployedAt = 'new';
   assert.equal(await api.checkForUpdate(true), true);
+});
+
+test('设置页对比线上构建，下载完成才提供刷新按钮，关闭提示后仍可更新', async () => {
+  const { result, reg, api } = simulate();
+  await settle();
+  assert.equal(api.getUpdateStatus().phase, 'current');
+  Object.assign(result, { deployedAt: 'new', version: '1.0.2', commit: '12345678' });
+  const phases = [];
+  const unsubscribe = api.subscribeToUpdates(() => phases.push(api.getUpdateStatus().phase));
+  await api.checkForUpdate(true);
+  const { website } = api.getUpdateStatus();
+  assert.equal(website.version, '1.0.2');
+  assert.equal(website.commit, '1234567');
+  reg.waiting = reg.installing;
+  reg.installing = null;
+  reg.waiting.state = 'installed';
+  fire(reg.waiting, 'statechange');
+  api.applyWaitingUpdate();
+  assert.deepEqual(phases, ['downloading', 'ready', 'applying']);
+  assert.equal(result.requests, 1);
+  unsubscribe();
+});
+
+test('手动检查区分联网失败、安装失败和下载超时，并能重新检查', async () => {
+  const { result, reg, api, tick } = simulate();
+  await settle();
+  result.failed = true;
+  await assert.rejects(api.checkForUpdate(true));
+  assert.match(api.getUpdateStatus().error, /网站版本/);
+  result.failed = false;
+  result.deployedAt = 'new';
+  await api.checkForUpdate(true);
+  reg.installing.state = 'redundant';
+  fire(reg.installing, 'statechange');
+  assert.match(api.getUpdateStatus().error, /安装失败/);
+  reg.installing = null;
+  await api.checkForUpdate(true);
+  tick(60000);
+  assert.match(api.getUpdateStatus().error, /下载时间/);
+  assert.equal(result.reloads, 0);
 });

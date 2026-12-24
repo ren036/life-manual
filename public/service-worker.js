@@ -4,8 +4,8 @@ const CACHE_NAME = `life-manual-${BUILD_VERSION}`;
 const GALLERY_CACHE = 'life-manual-gallery-v1';
 const isPhoto = (path) => /^\/gallery\/\d+\.webp$/.test(path);
 const INDEX = '/offline-assets.json';
-async function download(path) {
-  const response = await fetch(path, { cache: 'reload' });
+async function download(path, signal) {
+  const response = await fetch(path, { cache: 'reload', signal });
   const type = response.headers.get('content-type') || '';
   if (
     !response.ok ||
@@ -29,14 +29,14 @@ async function retry(operation) {
   }
 }
 
-async function fill(cache, paths, required = false, entry) {
+async function fill(cache, paths, required = false, entry, signal) {
   const present = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
   const queue = paths.filter((path) => !present.has(path));
   async function worker() {
-    while (queue.length) {
+    while (queue.length && !signal?.aborted) {
       const path = queue.shift();
       async function save() {
-        const response = await download(path);
+        const response = await download(path, signal);
         if (path === '/' && !(await response.clone().text()).includes(entry))
           throw Error('版本不匹配');
         await cache.put(path, response);
@@ -86,7 +86,14 @@ async function cacheAppShell() {
       headers: { 'Content-Type': 'application/json' },
     }),
   );
-  await fill(cache, [...manifest.reader, ...illustrations]);
+  // Optional previews must not hold an otherwise usable update in "installing".
+  const optional = new AbortController();
+  const timeout = setTimeout(() => optional.abort(), 8000);
+  try {
+    await fill(cache, [...manifest.reader, ...illustrations], false, undefined, optional.signal);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function repair(group) {
@@ -112,7 +119,7 @@ self.addEventListener('message', (event) => {
       ),
     );
   }
-  if (type === 'SKIP_WAITING') self.skipWaiting();
+  if (type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {

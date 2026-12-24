@@ -1296,7 +1296,12 @@ test('批量整理跳过超限及未变化的记录，不截断原标签', () =>
   assert.equal(planOrganization(records, '其他', []).length, 3);
 });
 
-function offlineInstall({ failures = 0, version = 'current', brokenImage = false } = {}) {
+function offlineInstall({
+  failures = 0,
+  version = 'current',
+  brokenImage = false,
+  slowImage = false,
+} = {}) {
   const events = {};
   const stores = new Map();
   let attempts = 0;
@@ -1316,7 +1321,12 @@ function offlineInstall({ failures = 0, version = 'current', brokenImage = false
       };
     },
   };
-  const fetch = async (path) => {
+  const fetch = async (path, { signal } = {}) => {
+    if (slowImage && path.startsWith('/studio/')) {
+      return new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(Error('timeout'))),
+      );
+    }
     if (path === '/offline-assets.json')
       return Response.json({
         version,
@@ -1348,7 +1358,9 @@ function offlineInstall({ failures = 0, version = 'current', brokenImage = false
     self,
     caches,
     fetch,
-    setTimeout: (callback) => callback(),
+    AbortController,
+    clearTimeout,
+    setTimeout: (callback) => setTimeout(callback, 0),
   });
   let pending;
   events.install({ waitUntil: (promise) => (pending = promise) });
@@ -1363,6 +1375,14 @@ test('主程序暂时下载失败会重试，安装不预下载任何实拍', as
   assert.ok(cache.has('/') && cache.has('/assets/main.js') && cache.has('/assets/styles.css'));
   assert.ok(cache.has('/assets/PhotoPage.js') && cache.has('/assets/photo-index.js'));
   assert.ok(!install.stores.has('life-manual-gallery-v1'));
+});
+
+test('可选插画请求超时不会阻塞已通过校验的应用更新', async () => {
+  const install = offlineInstall({ slowImage: true });
+  await install.pending;
+  const cache = install.stores.get('life-manual-current');
+  assert.ok(cache.has('/') && cache.has('/offline-assets.json'));
+  assert.equal(cache.has('/studio/recipe.webp'), false);
 });
 
 test('核心脚本持续失败时拒绝安装，避免用不完整的版本替代旧缓存', async () => {
