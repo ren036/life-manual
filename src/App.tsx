@@ -254,7 +254,7 @@ export default function App() {
         id: 'app-update-available',
         message: (
           <Group justify="space-between" wrap="nowrap">
-            <Text size="sm">发现新版本，点击刷新</Text>
+            <Text size="sm">更新就绪，点击刷新</Text>
             <Button size="compact-sm" onClick={applyUpdate}>
               刷新
             </Button>

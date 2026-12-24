@@ -7,14 +7,27 @@ let updateRequested = false;
 const watchedWorkers = new WeakSet<ServiceWorker>();
 const watchedRegistrations = new WeakSet<ServiceWorkerRegistration>();
 let checking: Promise<boolean> | undefined;
+let preparing: string | undefined;
+const retryDelays = [5000, 15000, 45000];
+let retries = 0;
+let retryTimer: number | undefined;
 
 interface Deployment {
   deployedAt: string;
   version?: string;
   commit?: string;
 }
-type UpdatePhase = 'idle' | 'current' | 'downloading' | 'ready' | 'applying' | 'failed';
-type Progress = { done: number; total: number };
+type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'current'
+  | 'available'
+  | 'downloading'
+  | 'retrying'
+  | 'ready'
+  | 'applying'
+  | 'failed';
+type Progress = { done: number; total: number; percent: number; reused: number; bytes: number };
 type UpdateStatus = {
   phase: UpdatePhase;
   website?: Deployment;
@@ -31,22 +44,37 @@ export function subscribeToUpdates(listener: () => void) {
 }
 export const getUpdateStatus = () => status;
 let progressTimeout: number | undefined;
+function preparingUpdate() {
+  return status.phase === 'available' || status.phase === 'downloading';
+}
+
+function retryLater(error: string) {
+  const delay = retryDelays[retries];
+  if (!delay) {
+    report('failed', status.website, error);
+    return;
+  }
+  retries++;
+  report('retrying', status.website, error, status.progress);
+  retryTimer = window.setTimeout(() => {
+    if (document.hidden || !navigator.onLine) return; // Resume on visibilitychange or online.
+    void checkForUpdate().catch(() => undefined);
+  }, delay);
+}
+
 function report(phase: UpdatePhase, website?: Deployment, error?: string, progress?: Progress) {
   window.clearTimeout(progressTimeout);
+  window.clearTimeout(retryTimer);
+  if (phase === 'ready' || phase === 'current') retries = 0;
   status = { phase, website, error, progress };
-  if (phase === 'downloading' || phase === 'applying') {
+  if (preparingUpdate() || phase === 'applying') {
     progressTimeout = window.setTimeout(
       () => {
         updateRequested = false;
-        report(
-          'failed',
-          website,
-          phase === 'downloading'
-            ? '下载时间过长，请检查网络后重试。'
-            : '切换版本超时，请重新检查。',
-        );
+        if (phase === 'applying') report('failed', website, '切换版本超时，请重新检查。');
+        else retryLater('下载时间过长，请检查网络后重试。');
       },
-      phase === 'downloading' ? 60000 : 15000,
+      phase === 'applying' ? 15000 : 60000,
     );
   }
   subscribers.forEach((listener) => listener());
@@ -63,29 +91,34 @@ function handleProgress(event: MessageEvent) {
   const data = event.data;
   if (
     data?.type !== 'UPDATE_PROGRESS' ||
-    status.phase !== 'downloading' ||
+    !preparingUpdate() ||
     data.version !== status.website?.deployedAt
   )
     return;
   if (data.reason && Object.hasOwn(updateErrors, data.reason)) {
-    report('failed', status.website, updateErrors[data.reason as keyof typeof updateErrors]);
+    const error = updateErrors[data.reason as keyof typeof updateErrors];
+    if (data.reason === 'storage') report('failed', status.website, error);
+    else retryLater(error);
     return;
   }
-  const { done, total } = data;
+  const { done, total, bytes = 0, size = 0, reused = 0 } = data;
+  const previous = status.progress;
   if (
     Number.isInteger(done) &&
     Number.isInteger(total) &&
     total > 0 &&
     done <= total &&
-    done > (status.progress?.done ?? -1)
+    done >= 0 &&
+    (!previous || done > previous.done || (done === previous.done && bytes > previous.bytes))
   ) {
-    // Only real progress extends the inactivity timeout.
-    report('downloading', status.website, undefined, { done, total });
+    const fraction = size > 0 ? bytes / size : done / total;
+    const percent = Math.min(100, Math.floor(fraction * 100));
+    report('downloading', status.website, undefined, { done, total, percent, reused, bytes });
   }
 }
 
 export function applyWaitingUpdate() {
-  if (!waitingWorker) return;
+  if (!waitingWorker || status.phase !== 'ready') return;
   // Another window can activate an update while this page still has the old JS.
   if (waitingWorker.state === 'activated' || waitingWorker === navigator.serviceWorker.controller) {
     window.location.reload();
@@ -107,7 +140,13 @@ export function applyWaitingUpdate() {
 
 function announceUpdate(worker: ServiceWorker, manual = false) {
   const build = new URL(worker.scriptURL).searchParams.get('v');
-  if (!build || build === __DEPLOYED_AT__ || (!manual && worker === waitingWorker)) return;
+  if (
+    !build ||
+    build === __DEPLOYED_AT__ ||
+    (!manual && worker === waitingWorker && status.phase === 'ready')
+  )
+    return;
+  if (preparingUpdate() && status.website?.deployedAt !== build) return;
   waitingWorker = worker;
   report('ready', status.website?.deployedAt === build ? status.website : { deployedAt: build });
   updateListeners.forEach((listener) => listener(applyWaitingUpdate));
@@ -122,10 +161,10 @@ function watchInstallingWorker(worker: ServiceWorker) {
     }
     if (
       worker.state === 'redundant' &&
-      status.phase === 'downloading' &&
+      preparingUpdate() &&
       new URL(worker.scriptURL).searchParams.get('v') === status.website?.deployedAt
     ) {
-      report('failed', status.website, '新版资源安装失败，请检查网络和可用空间后重试。');
+      retryLater('新版资源安装失败，请检查网络和可用空间后重试。');
     }
   };
   worker.addEventListener('statechange', checkState);
@@ -139,9 +178,9 @@ function unregisterLegacyReminders(registration: ServiceWorkerRegistration) {
   void periodicSync?.unregister('life-manual-reminders').catch(() => undefined);
 }
 
-async function latestDeploymentVersion(): Promise<Deployment> {
+async function latestDeploymentVersion(timeoutMs: number): Promise<Deployment> {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 15000);
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`/version.json?t=${Date.now()}`, {
       cache: 'no-store',
@@ -160,71 +199,94 @@ async function latestDeploymentVersion(): Promise<Deployment> {
   }
 }
 
-async function registerBuild(url: string) {
-  let timeout: number | undefined;
-  try {
-    return await Promise.race([
-      navigator.serviceWorker.register(url, { updateViaCache: 'none' }),
-      new Promise<never>((_, reject) => {
-        timeout = window.setTimeout(() => reject(Error('注册更新服务超时')), 30000);
-      }),
-    ]);
-  } finally {
-    window.clearTimeout(timeout);
-  }
-}
-
-async function inspectDeployment(manual: boolean) {
+async function findOrRegister(url: string) {
   const service = navigator.serviceWorker;
   const existing = await service.getRegistration();
-  // A failed probe must not re-register an old build over a pending upgrade.
-  let website: Deployment;
-  try {
-    website = await latestDeploymentVersion();
-  } catch (error) {
-    if (existing?.waiting) announceUpdate(existing.waiting, manual);
-    if (status.phase !== 'ready') report('failed', undefined, '无法读取网站版本，请联网后重试。');
-    throw error;
-  }
-  const { deployedAt } = website;
+  const candidate = existing?.installing ?? existing?.waiting ?? existing?.active;
+  if (existing && candidate?.scriptURL === url && candidate.state !== 'redundant') return existing;
+  if (status.website?.deployedAt !== new URL(url).searchParams.get('v')) return;
+  return service.register(url, { updateViaCache: 'none' });
+}
+
+async function prepareBuild(deployedAt: string, manual: boolean) {
+  if (preparing === deployedAt) return;
+  preparing = deployedAt;
   const url = new URL(
     '/service-worker.js?v=' + encodeURIComponent(deployedAt),
     window.location.origin,
   );
-  const candidate = existing?.installing ?? existing?.waiting ?? existing?.active;
-  if (deployedAt === __DEPLOYED_AT__) report('current', website);
-  else if (candidate && candidate === waitingWorker && candidate.scriptURL === url.href)
-    report('ready', website);
-  else if (status.phase !== 'downloading' || status.website?.deployedAt !== deployedAt)
-    report('downloading', website);
-  const registration =
-    existing && candidate?.scriptURL === url.href ? existing : await registerBuild(url.href);
-
-  if (!watchedRegistrations.has(registration)) {
-    watchedRegistrations.add(registration);
-    unregisterLegacyReminders(registration);
-    registration.addEventListener('updatefound', () => {
-      if (registration.installing) watchInstallingWorker(registration.installing);
-    });
+  let timeout: number | undefined;
+  try {
+    const registration = await Promise.race([
+      findOrRegister(url.href),
+      new Promise<never>((_, reject) => {
+        timeout = window.setTimeout(() => reject(Error('注册更新服务超时')), 30000);
+      }),
+    ]);
+    if (!registration || status.website?.deployedAt !== deployedAt) return;
+    if (!watchedRegistrations.has(registration)) {
+      watchedRegistrations.add(registration);
+      unregisterLegacyReminders(registration);
+      registration.addEventListener('updatefound', () => {
+        if (registration.installing) watchInstallingWorker(registration.installing);
+      });
+    }
+    if (registration.installing) watchInstallingWorker(registration.installing);
+    if (registration.waiting?.scriptURL === url.href) announceUpdate(registration.waiting, manual);
+    if (registration.active?.scriptURL === url.href && registration.active.state === 'activated')
+      announceUpdate(registration.active, manual);
+  } catch {
+    if (status.website?.deployedAt === deployedAt && preparingUpdate())
+      retryLater('暂时无法启动更新服务，请检查网络后重试。');
+  } finally {
+    window.clearTimeout(timeout);
+    if (preparing === deployedAt) preparing = undefined;
   }
-  if (registration.installing) watchInstallingWorker(registration.installing);
-  if (registration.waiting?.scriptURL === url.href) announceUpdate(registration.waiting, manual);
-  if (registration.active?.scriptURL === url.href && registration.active.state === 'activated')
-    announceUpdate(registration.active, manual);
-  return deployedAt !== __DEPLOYED_AT__ || !!registration.waiting;
+}
+
+async function inspectDeployment(manual: boolean) {
+  if (manual) retries = 0;
+  if (status.phase === 'applying') return true;
+  if (!preparingUpdate() && status.phase !== 'ready' && (manual || status.phase === 'idle'))
+    report('checking', status.website);
+  let website: Deployment;
+  try {
+    // The foreground check is brief. Give slow connections longer on background retries.
+    website = await latestDeploymentVersion(!manual && retries > 0 ? 15000 : 5000);
+  } catch (error) {
+    // A failed probe must not cancel a download or hide a ready update.
+    if (!preparingUpdate() && status.phase !== 'ready') {
+      retryLater('无法读取网站版本，请联网后重试。');
+      void navigator.serviceWorker
+        .getRegistration()
+        .then((registration) => {
+          if (registration?.waiting && (status.phase === 'retrying' || status.phase === 'failed'))
+            announceUpdate(registration.waiting, manual);
+        })
+        .catch(() => {});
+    }
+    throw error;
+  }
+  const { deployedAt } = website;
+  const changed = deployedAt !== __DEPLOYED_AT__;
+  if (!changed) {
+    if (preparingUpdate() || status.phase === 'ready') return true;
+    report('current', website);
+  } else if (
+    status.website?.deployedAt !== deployedAt ||
+    (!preparingUpdate() && status.phase !== 'ready')
+  ) {
+    report('available', website);
+  }
+  // The check button only waits for version.json, never for worker startup or installation.
+  void prepareBuild(deployedAt, manual);
+  return changed;
 }
 
 export function checkForUpdate(manual = false) {
-  checking ??= inspectDeployment(manual)
-    .catch((error) => {
-      if (status.phase !== 'ready' && status.phase !== 'failed') {
-        report('failed', status.website, '无法启动更新服务，请检查浏览器权限和网络后重试。');
-      }
-      throw error;
-    })
-    .finally(() => {
-      checking = undefined;
-    });
+  checking ??= inspectDeployment(manual).finally(() => {
+    checking = undefined;
+  });
   return checking;
 }
 

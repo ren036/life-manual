@@ -70,8 +70,12 @@ function simulate() {
     AbortController,
     Date: { now: () => now },
     __DEPLOYED_AT__: 'old',
-    fetch: async () => {
+    fetch: async (_, { signal }) => {
       result.checks++;
+      if (result.slow)
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(Error('timeout'))),
+        );
       if (result.failed) throw Error('offline');
       return Response.json({
         deployedAt: result.deployedAt,
@@ -91,7 +95,7 @@ function simulate() {
       if (delay <= ms) {
         timers.delete(fn);
         fn();
-      }
+      } else timers.set(fn, delay - ms);
   }
   return { result, reg, service, window, document, navigator, api, tick, worker };
 }
@@ -140,6 +144,7 @@ test('重叠检查只请求一次，安装完成再提示，用户同意后才�
   fire(window, 'online');
   fire(window, 'pageshow', { persisted: true });
   assert.equal(await api.checkForUpdate(true), true);
+  await settle();
   assert.equal(result.checks, 2);
   assert.equal(result.prompts, 0);
   reg.waiting = reg.installing;
@@ -152,6 +157,7 @@ test('重叠检查只请求一次，安装完成再提示，用户同意后才�
   assert.equal(result.prompts, 1);
   assert.equal(result.registrations, 1);
   await api.checkForUpdate(true);
+  await settle();
   assert.equal(result.prompts, 2);
   assert.equal(result.reloads, 0);
   result.apply();
@@ -186,8 +192,8 @@ test('版本请求失败不会用旧版本覆盖已就绪的更新，可再次�
   assert.equal(await api.checkForUpdate(true), true);
 });
 
-test('设置页对比线上构建，下载完成才提供刷新按钮，关闭提示后仍可更新', async () => {
-  const { result, reg, api } = simulate();
+test('设置页区分检查、发现、下载和就绪，校验完成后才能刷新', async () => {
+  const { result, reg, service, api } = simulate();
   await settle();
   assert.equal(api.getUpdateStatus().phase, 'current');
   Object.assign(result, { deployedAt: 'new', version: '1.0.2', commit: '12345678' });
@@ -197,12 +203,28 @@ test('设置页对比线上构建，下载完成才提供刷新按钮，关闭�
   const { website } = api.getUpdateStatus();
   assert.equal(website.version, '1.0.2');
   assert.equal(website.commit, '1234567');
+  await settle();
+  fire(service, 'message', {
+    data: {
+      type: 'UPDATE_PROGRESS',
+      version: 'new',
+      done: 3,
+      total: 5,
+      reused: 3,
+      bytes: 120,
+      size: 400,
+    },
+  });
+  assert.equal(api.getUpdateStatus().progress.percent, 30);
+  assert.equal(api.getUpdateStatus().progress.reused, 3);
+  api.applyWaitingUpdate();
+  assert.equal(result.requests, 0);
   reg.waiting = reg.installing;
   reg.installing = null;
   reg.waiting.state = 'installed';
   fire(reg.waiting, 'statechange');
   api.applyWaitingUpdate();
-  assert.deepEqual(phases, ['downloading', 'ready', 'applying']);
+  assert.deepEqual(phases, ['checking', 'available', 'downloading', 'ready', 'applying']);
   assert.equal(result.requests, 1);
   unsubscribe();
 });
@@ -216,11 +238,13 @@ test('手动检查区分联网失败、安装失败和下载超时，并能重�
   result.failed = false;
   result.deployedAt = 'new';
   await api.checkForUpdate(true);
+  await settle();
   reg.installing.state = 'redundant';
   fire(reg.installing, 'statechange');
   assert.match(api.getUpdateStatus().error, /安装失败/);
   reg.installing = null;
   await api.checkForUpdate(true);
+  await settle();
   tick(60000);
   assert.match(api.getUpdateStatus().error, /下载时间/);
   assert.equal(result.reloads, 0);
@@ -231,6 +255,7 @@ test('下载进度延长等待时间，重复通知和其他构建的消息不�
   await settle();
   result.deployedAt = 'new';
   await api.checkForUpdate(true);
+  await settle();
   const progress = (done, version = 'new') =>
     fire(service, 'message', { data: { type: 'UPDATE_PROGRESS', version, done, total: 5 } });
   tick(40000);
@@ -238,10 +263,11 @@ test('下载进度延长等待时间，重复通知和其他构建的消息不�
   tick(40000);
   assert.equal(api.getUpdateStatus().phase, 'downloading');
   assert.equal(api.getUpdateStatus().progress.done, 2);
+  assert.equal(api.getUpdateStatus().progress.percent, 40);
   progress(2);
   progress(3, 'other');
-  tick(60000);
-  assert.equal(api.getUpdateStatus().phase, 'failed');
+  tick(20000);
+  assert.equal(api.getUpdateStatus().phase, 'retrying');
   assert.equal(result.reloads, 0);
 });
 
@@ -250,6 +276,7 @@ test('安装失败的详细原因不会被通用提示覆盖，可重新检查',
   await settle();
   result.deployedAt = 'new';
   await api.checkForUpdate(true);
+  await settle();
   fire(service, 'message', {
     data: { type: 'UPDATE_PROGRESS', version: 'new', reason: 'storage' },
   });
@@ -258,20 +285,97 @@ test('安装失败的详细原因不会被通用提示覆盖，可重新检查',
   assert.match(api.getUpdateStatus().error, /设备可用空间不足/);
   reg.installing = null;
   await api.checkForUpdate(true);
-  assert.equal(api.getUpdateStatus().phase, 'downloading');
+  assert.equal(api.getUpdateStatus().phase, 'available');
 });
 
-test('注册更新服务无响应时解除检查锁，手动重试仍可注册', async () => {
+test('更新服务注册无响应也会先返回版本号，后台超时后自动重试', async () => {
   const { result, service, api, tick } = simulate();
   await settle();
   result.deployedAt = 'new';
   const register = service.register;
   service.register = () => new Promise(() => {});
-  const pending = api.checkForUpdate(true);
+  assert.equal(await api.checkForUpdate(true), true);
+  assert.equal(api.getUpdateStatus().phase, 'available');
   await settle();
   tick(30000);
-  await assert.rejects(pending, /注册更新服务超时/);
+  await settle();
+  assert.equal(api.getUpdateStatus().phase, 'retrying');
   service.register = register;
-  await api.checkForUpdate(true);
+  tick(5000);
+  await settle();
   assert.equal(result.registrations, 1);
+});
+
+test('版本请求 5 秒无响应就停止等待，退避重试有上限，可手动恢复', async () => {
+  const { result, api, tick } = simulate();
+  await settle();
+  result.slow = true;
+  const check = api.checkForUpdate(true);
+  assert.equal(api.getUpdateStatus().phase, 'checking');
+  tick(5000);
+  await assert.rejects(check, /timeout/);
+  result.slow = false;
+  result.failed = true;
+  for (const delay of [5000, 15000, 45000]) {
+    const checks = result.checks;
+    assert.equal(api.getUpdateStatus().phase, 'retrying');
+    tick(delay - 1);
+    assert.equal(result.checks, checks);
+    tick(1);
+    await settle();
+    assert.equal(result.checks, checks + 1);
+  }
+  assert.equal(api.getUpdateStatus().phase, 'failed');
+  result.failed = false;
+  await api.checkForUpdate(true);
+  assert.equal(api.getUpdateStatus().phase, 'current');
+});
+
+test('同一文件持续接收数据时延长等待，旧进度和版本探测失败不覆盖正在下载的更新', async () => {
+  const { result, service, api, tick } = simulate();
+  await settle();
+  result.deployedAt = 'new';
+  await api.checkForUpdate(true);
+  await settle();
+  const progress = (bytes) =>
+    fire(service, 'message', {
+      data: { type: 'UPDATE_PROGRESS', version: 'new', done: 1, total: 2, bytes, size: 100 },
+    });
+  progress(40);
+  tick(40000);
+  progress(65);
+  progress(20);
+  tick(40000);
+  result.failed = true;
+  await assert.rejects(api.checkForUpdate());
+  assert.equal(api.getUpdateStatus().phase, 'downloading');
+  assert.equal(api.getUpdateStatus().progress.percent, 65);
+});
+
+test('自动重试允许慢网多等十秒，检查按钮保持可用，恢复联网后续查', async () => {
+  const { result, api, tick, window, navigator } = simulate();
+  await settle();
+  result.failed = true;
+  await assert.rejects(api.checkForUpdate(true));
+  result.failed = false;
+  result.slow = true;
+  tick(5000);
+  await settle();
+  tick(5000);
+  await settle();
+  assert.equal(api.getUpdateStatus().phase, 'retrying');
+  const checks = result.checks;
+  tick(10000);
+  await settle();
+  navigator.onLine = false;
+  fire(window, 'offline');
+  tick(15000);
+  await settle();
+  assert.equal(result.checks, checks);
+  result.slow = false;
+  navigator.onLine = true;
+  fire(window, 'online');
+  await settle();
+  assert.equal(result.checks, checks + 1);
+  assert.equal(api.getUpdateStatus().phase, 'current');
 });

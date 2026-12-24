@@ -18,7 +18,7 @@ function validate(path, response) {
 }
 
 // A slow, still flowing script should not restart from byte zero every 12 seconds.
-async function download(path, consume, { fresh = false, required = true } = {}) {
+async function download(path, consume, { fresh = false, required = true, onBytes } = {}) {
   const controller = new AbortController();
   const url = fresh ? path + '?build=' + encodeURIComponent(BUILD_VERSION) : path;
   let timer;
@@ -28,14 +28,24 @@ async function download(path, consume, { fresh = false, required = true } = {}) 
   }
   resetDeadline();
   try {
-    const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+    const response = await fetch(url, {
+      cache: required ? 'no-store' : 'no-cache',
+      signal: controller.signal,
+    });
     validate(path, response);
     // Keep the original response (including its URL and headers) for Cache Storage.
     // Only monitor small application bundles. Large optional files stream directly to cache.
     if (required && path.startsWith('/assets/') && response.body) {
       const reader = response.clone().body.getReader();
       resetDeadline();
-      while (!(await reader.read()).done) resetDeadline();
+      let received = 0;
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        resetDeadline();
+        received += chunk.value.byteLength;
+        onBytes?.(received);
+      }
     }
     return await consume(response);
   } catch (error) {
@@ -64,25 +74,76 @@ async function notify(data) {
     client.postMessage({ type: 'UPDATE_PROGRESS', version: BUILD_VERSION, ...data });
 }
 
-async function fill(cache, paths, required = false, entry, progress) {
-  const present = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
-  const queue = paths.filter((path) => !present.has(path));
+async function reuseAssets(cache, paths) {
   const active = self.registration?.active;
   const previous = active && new URL(active.scriptURL).searchParams.get('v');
-  let done = paths.length - queue.length;
-  progress?.(done, paths.length);
-  async function worker() {
-    while (queue.length) {
-      const path = queue.shift();
-      async function save(attempt) {
-        // Only Vite's content-hashed files are safe to copy from the active build.
-        if (!attempt && previous && previous !== BUILD_VERSION && path.startsWith('/assets/')) {
+  if (!previous || previous === BUILD_VERSION) return;
+  // Only content-hashed Vite bundles can be reused without revalidation.
+  await Promise.all(
+    paths
+      .filter((path) => path.startsWith('/assets/'))
+      .map(async (path) => {
+        try {
           const cached = await caches.match(path, {
             cacheName: 'life-manual-' + previous,
             ignoreVary: true,
           });
-          if (cached) return cache.put(path, validate(path, cached));
+          if (cached) await cache.put(path, validate(path, cached));
+        } catch {
+          // A missing or invalid copy falls back to the network.
         }
+      }),
+  );
+}
+
+function trackDownload(queue, total, sizes) {
+  const reused = total - queue.length;
+  let done = reused;
+  const size = queue.every((path) => sizes?.[path] > 0)
+    ? queue.reduce((sum, path) => sum + sizes[path], 0)
+    : 0;
+  const received = new Map();
+  let bytes = 0;
+  let pending;
+  function send() {
+    clearTimeout(pending);
+    pending = undefined;
+    void notify({ done, total, reused, bytes, size }).catch(() => {});
+  }
+  send();
+  return (path, count, complete = false) => {
+    // Retrying a file may repeat the same prefix. Count it only once.
+    const previous = received.get(path) ?? 0;
+    const next = size ? Math.min(sizes[path], count) : 0;
+    if (next > previous) {
+      bytes += next - previous;
+      received.set(path, next);
+    }
+    if (complete) {
+      done++;
+      send();
+    } else if (next > previous) {
+      // Flush the last chunk in a burst even if the connection then stalls.
+      pending ??= setTimeout(send, 200);
+    }
+  };
+}
+
+async function fill(cache, paths, required = false, entry, install) {
+  const present = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+  if (install) {
+    await reuseAssets(
+      cache,
+      paths.filter((path) => !present.has(path)),
+    );
+    for (const request of await cache.keys()) present.add(new URL(request.url).pathname);
+  }
+  const queue = paths.filter((path) => !present.has(path));
+  const progress = install && trackDownload(queue, paths.length, install.sizes);
+  async function worker() {
+    while (queue.length) {
+      const path = queue.shift();
+      async function save() {
         await download(
           path,
           async (response) => {
@@ -90,12 +151,12 @@ async function fill(cache, paths, required = false, entry, progress) {
               throw Error('版本不匹配');
             await cache.put(path, response);
           },
-          { required },
+          { required, onBytes: (count) => progress?.(path, count) },
         );
       }
       if (required) {
         await retry(save);
-        progress?.(++done, paths.length);
+        progress?.(path, Infinity, true);
       } else await save().catch(() => {}); // Optional resources can be completed from Settings.
     }
   }
@@ -150,9 +211,7 @@ async function cacheAppShell() {
     return { manifest, response: page.response, assets };
   });
   const core = ['/', ...new Set([...assets, ...(manifest.deferred ?? [])])];
-  await fill(cache, core.slice(1), true, manifest.entry, (done, total) => {
-    void notify({ done, total }).catch(() => {});
-  });
+  await fill(cache, core.slice(1), true, manifest.entry, manifest);
   await cache.put('/', response);
   await cache.put(
     INDEX,

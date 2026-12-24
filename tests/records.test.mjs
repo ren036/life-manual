@@ -1304,6 +1304,7 @@ function offlineInstall({
   stalled = 0,
   reuse = false,
   stalePage = false,
+  sizes,
 } = {}) {
   const events = {};
   const requests = [];
@@ -1347,6 +1348,7 @@ function offlineInstall({
       return Response.json({
         version,
         entry: '/assets/main.js',
+        sizes,
         reader: ['/assets/pdf.js'],
         icons: ['/icons/cat.png'],
         deferred: ['/assets/PhotoPage.js', '/assets/photo-index.js'],
@@ -1440,6 +1442,26 @@ test('单个请求卡住后中止并重试，核心资源齐全才报告完成',
     [0, 1, 2, 3, 4],
   );
   assert.equal(install.messages.at(-1).total, 4);
+});
+
+test('按待下载的字节数计算进度，排除已复用的缓存，重试不重复计数', async () => {
+  const install = offlineInstall({
+    reuse: true,
+    failures: 1,
+    sizes: {
+      '/assets/main.js': 5,
+      '/assets/styles.css': 999,
+      '/assets/PhotoPage.js': 9,
+      '/assets/photo-index.js': 9,
+    },
+  });
+  await install.pending;
+  assert.equal(install.messages[0].reused, 1);
+  assert.equal(install.messages[0].size, 23);
+  assert.equal(install.messages[0].bytes, 0);
+  assert.equal(install.messages.at(-1).bytes, 23);
+  assert.equal(install.messages.at(-1).done, 4);
+  assert.equal(install.attempts(), 2);
 });
 
 test('持续超时不会切换版本，保留成功下载的文件供重试', async () => {
