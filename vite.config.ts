@@ -99,6 +99,9 @@ export default defineConfig({
           source: JSON.stringify({
             version: deployedAt,
             entry: '/' + entry.fileName,
+            icons: readdirSync('public/icons')
+              .filter((name) => name.endsWith('.png'))
+              .map((name) => '/icons/' + name),
             deferred: [...deferred],
             reader,
             pdf: [...reader, ...pdfFiles],

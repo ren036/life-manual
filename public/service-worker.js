@@ -76,7 +76,12 @@ async function cacheAppShell() {
     throw Error('版本不匹配');
   const core = [
     '/',
-    ...new Set([...assets, ...(manifest.deferred ?? []), '/manifest.webmanifest', '/icon.svg']),
+    ...new Set([
+      ...assets,
+      ...(manifest.deferred ?? []),
+      ...(manifest.icons ?? []),
+      '/manifest.webmanifest',
+    ]),
   ];
   await fill(cache, core.slice(1), true);
   await cache.put('/', response);

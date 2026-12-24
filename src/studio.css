@@ -66,6 +66,7 @@
 .masthead img {
   width: 43px;
   height: 43px;
+  border-radius: 24%;
 }
 .main-links,
 .site-tools {

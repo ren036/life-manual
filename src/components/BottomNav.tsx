@@ -39,7 +39,7 @@ export function BottomNav({ active, dueSoon, onChange, onBack, backupOverdue, de
             </button>
           )}
           <button type="button" className="masthead" onClick={() => onChange('home')}>
-            <img src="/icon.svg" alt="" />
+            <img src="/icons/reading-cat-192.png" alt="" />
             生活手册
           </button>
         </div>
