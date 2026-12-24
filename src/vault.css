@@ -1,0 +1,193 @@
+.vault-link,
+.vault-row,
+.vault-heading,
+.vault-tools,
+.vault-field,
+.vault-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.vault-link,
+.vault-card {
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  border-radius: 18px;
+}
+.vault-link {
+  color: var(--app-ink);
+  text-decoration: none;
+  font-size: 15px;
+  padding: 11px 15px;
+  margin: 0 0 12px;
+}
+.vault-link span,
+.vault-row small,
+.vault-field span,
+.vault-hint {
+  color: var(--app-muted);
+  font-size: 13px;
+}
+.vault-link span {
+  margin-left: auto;
+}
+.vault-link svg:first-child,
+.vault-emblem,
+.vault-row svg:first-child {
+  box-sizing: content-box;
+  padding: 9px;
+  background: var(--app-accent-soft);
+  border-radius: 12px;
+  color: var(--clay);
+}
+.vault-link:hover,
+.vault-filter:hover {
+  border-color: var(--app-accent);
+}
+@media (min-width: 1000px) {
+  .library-browser > .vault-link {
+    margin-top: 14px;
+  }
+}
+.vault {
+  max-width: 720px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.vault fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.vault h1,
+.vault h2 {
+  font-family: var(--app-heading);
+  font-size: 23px;
+  margin: 0;
+}
+.vault h2 {
+  font-size: 18px;
+}
+.vault-card {
+  padding: clamp(16px, 4vw, 26px);
+}
+.vault-gate {
+  max-width: 440px;
+  margin: 12px auto 0;
+}
+.vault-gate h1,
+.vault-empty {
+  text-align: center;
+}
+.vault-emblem {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: auto;
+  border-radius: 18px;
+}
+.vault-hint,
+.vault-error {
+  max-width: 440px;
+  margin: 18px auto;
+  line-height: 1.65;
+}
+.vault-hint svg,
+.vault-row svg {
+  flex-shrink: 0;
+}
+.vault-error {
+  color: var(--app-danger);
+  font-size: 14px;
+}
+.vault-heading {
+  margin: 10px 0 20px;
+  gap: 4px;
+}
+.vault-heading h1 {
+  margin-right: auto;
+}
+.vault-heading button,
+.vault-tools button {
+  padding-inline: 12px;
+}
+.vault-tools > div,
+.vault-row span,
+.vault-field bdi {
+  flex: 1;
+  min-width: 0;
+}
+.vault-filter {
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  border-radius: 24px;
+  font-size: 13px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.vault-filter[aria-pressed='true'] {
+  background: var(--app-accent-soft);
+  color: var(--clay);
+  border-color: transparent;
+  font-weight: 600;
+}
+.vault-empty {
+  padding: 44px 20px;
+}
+.vault-empty svg {
+  color: var(--clay);
+}
+.vault-empty h2 {
+  margin: 12px 0 6px;
+}
+.vault-item {
+  padding: 0;
+}
+.vault-row {
+  text-align: left;
+  padding: 14px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  width: 100%;
+  cursor: pointer;
+}
+.vault-row small,
+.vault-row strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.vault-details {
+  border-top: 1px solid var(--app-line);
+  margin: 0 16px;
+  padding: 14px 0;
+}
+.vault-field {
+  gap: 6px;
+}
+.vault-field bdi {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.vault-field span {
+  min-width: 36px;
+}
+@media (max-width: 420px) {
+  .vault-heading h1 {
+    font-size: 19px;
+  }
+  .vault-heading button,
+  .vault-tools button {
+    padding-inline: 8px;
+  }
+  .vault-tools {
+    gap: 6px;
+  }
+  .vault-link {
+    padding: 9px 11px;
+  }
+}

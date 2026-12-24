@@ -1,5 +1,22 @@
 import { validWarranty } from '../documentCabinet';
 import { announceChange } from './changes';
+import { readVault, writeVault } from './vault';
+import { isVaultBackup } from '../vault';
+import {
+  SHOPPING_LIST_KEY,
+  draftPrefix as EDITOR_DRAFT_PREFIX,
+  draftAttachments,
+  extractFiles,
+  mergePreferences,
+  packVault,
+  parsePersonal,
+  readPreferences,
+  verifyVault,
+  writePreferences,
+  type EditorData,
+  type Draft,
+} from './personalBackup';
+export { SHOPPING_LIST_KEY } from './personalBackup';
 import { backupBlob, decodeFiles, encodeFile, type Progress, type SourceFile } from './backupFiles';
 import { summarizeUsage } from './usage';
 import {
@@ -35,11 +52,9 @@ const DOCUMENTS_STORE = 'documents';
 const TASKS_STORE = 'tasks';
 const NOTES_STORE = 'notes';
 const SETTINGS_STORE = 'settings';
-const CURRENT_BACKUP_VERSION = 4;
+const CURRENT_BACKUP_VERSION = 5;
 const IMPORT_EPOCH = 'import-epoch';
 const DRAFT_EPOCH = 'draft-epoch';
-export const SHOPPING_LIST_KEY = 'shopping-list-v1';
-const EDITOR_DRAFT_PREFIX = 'editor-draft:';
 const DEPRECATED_SEED_IDS = {
   recipes: ['egg-tomato', 'pepper-egg', 'potato-chicken'],
   documents: ['socket', 'invoice'],
@@ -202,20 +217,8 @@ export function saveEditorDraft<T>(key: string, value: T, guard: DraftGuard): Pr
   });
 }
 
-function clearEditorDrafts(store: IDBObjectStore, drafts = true, shopping = true) {
-  const request = store.openKeyCursor();
-  request.onsuccess = () => {
-    const cursor = request.result;
-    if (!cursor) return;
-    const key = String(cursor.key);
-    if (
-      key === EDITOR_DRAFT_PREFIX + SHOPPING_LIST_KEY
-        ? shopping
-        : drafts && key.startsWith(EDITOR_DRAFT_PREFIX)
-    )
-      store.delete(cursor.key);
-    cursor.continue();
-  };
+function editorRange() {
+  return IDBKeyRange.bound(EDITOR_DRAFT_PREFIX, EDITOR_DRAFT_PREFIX + '\uffff');
 }
 
 function toRecipe(record: LegacyRecord): Recipe {
@@ -578,7 +581,7 @@ export async function clearAllData(): Promise<void> {
   ];
   const transaction = database.transaction([...stores, SETTINGS_STORE], 'readwrite');
   stores.forEach((store) => transaction.objectStore(store).clear());
-  clearEditorDrafts(transaction.objectStore(SETTINGS_STORE));
+  transaction.objectStore(SETTINGS_STORE).delete(editorRange());
   transaction.objectStore(SETTINGS_STORE).put(crypto.randomUUID(), IMPORT_EPOCH);
   transaction.objectStore(SETTINGS_STORE).put(crypto.randomUUID(), DRAFT_EPOCH);
   transaction.objectStore(SETTINGS_STORE).delete('pre-import-backup');
@@ -801,7 +804,10 @@ function hasUniqueIds(items: Array<{ id: string }>): boolean {
 
 export function parseBackup(value: unknown): LifeManualBackup {
   if (!isObject(value)) throw new Error('备份内容不是有效对象');
-  if (![1, 2, 3, CURRENT_BACKUP_VERSION].includes(Number(value.version)))
+  if (isVaultBackup(value))
+    throw new Error('这是密码本的单独备份。请在「资料 → 密码本」中选择「从密码本备份恢复」。');
+  if (value.version === undefined) throw new Error('请选择生活手册导出的 JSON 备份文件');
+  if (![1, 2, 3, 4, CURRENT_BACKUP_VERSION].includes(Number(value.version)))
     throw new Error(`不支持的备份版本：${String(value.version)}`);
   if (typeof value.exportedAt !== 'string' || !Number.isFinite(Date.parse(value.exportedAt)))
     throw new Error('备份导出时间无效');
@@ -827,7 +833,9 @@ export function parseBackup(value: unknown): LifeManualBackup {
         throw new Error('记录「' + String(item.title ?? item.id) + '」的时间无效，未导入');
     }
   }
-  const notes = value.notes === undefined ? [] : value.notes;
+  const personal =
+    Number(value.version) === CURRENT_BACKUP_VERSION ? parsePersonal(value.personal) : undefined;
+  const notes = value.notes === undefined && !personal ? [] : value.notes;
   if (!Array.isArray(notes) || !notes.every(isNote)) throw new Error('随记数据结构不完整');
   if (!Array.isArray(value.attachments) || !value.attachments.every(isBackupFile))
     throw new Error('附件数据结构或编码无效');
@@ -844,11 +852,13 @@ export function parseBackup(value: unknown): LifeManualBackup {
     ...value.recipes.flatMap(attachmentIds),
     ...value.documents.flatMap(attachmentIds),
     ...notes.flatMap(noteAttachments).map((file) => file.id),
+    ...(personal?.drafts ?? []).flatMap(draftAttachments).map((file) => file.id),
   ]);
   if ([...referencedAttachmentIds].some((id) => !availableAttachmentIds.has(id)))
     throw new Error('备份缺少记录所引用的附件');
   return {
-    version: CURRENT_BACKUP_VERSION,
+    version: personal ? CURRENT_BACKUP_VERSION : 4,
+    ...(personal ? { personal } : {}),
     exportedAt: value.exportedAt,
     recipes: value.recipes,
     documents: value.documents,
@@ -886,9 +896,7 @@ async function liveFileIds(tx: IDBTransaction, records = readRecords(tx)) {
   const settings = tx.objectStore(SETTINGS_STORE);
   const [data, drafts] = await Promise.all([
     records,
-    requestResult<DraftFiles[]>(
-      settings.getAll(IDBKeyRange.bound(EDITOR_DRAFT_PREFIX, EDITOR_DRAFT_PREFIX + '\uffff')),
-    ),
+    requestResult<DraftFiles[]>(settings.getAll(editorRange())),
   ]);
   return referencedFileIds(data, drafts);
 }
@@ -984,38 +992,68 @@ export async function storageUsage() {
   };
 }
 
+async function readEditors(tx: IDBTransaction): Promise<EditorData> {
+  const store = tx.objectStore(SETTINGS_STORE);
+  const range = editorRange();
+  const [keys, values] = await Promise.all([
+    requestResult(store.getAllKeys(range)),
+    requestResult(store.getAll(range)),
+  ]);
+  const result: EditorData = { drafts: [], shopping: null };
+  keys.forEach((raw, i) => {
+    const key = String(raw).slice(EDITOR_DRAFT_PREFIX.length);
+    if (key === SHOPPING_LIST_KEY) result.shopping = values[i];
+    else result.drafts.push({ ...values[i], key });
+  });
+  return result;
+}
+
 // One transaction gives the preview a consistent view, including trashed records.
 async function readSource(compare?: LifeManualBackup) {
+  await draftQueue.catch(() => undefined);
   const database = await openDatabase();
   const tx = database.transaction(backupStores);
   database.close();
-  const [records, epoch] = await Promise.all([
+  const [records, epoch, stored] = await Promise.all([
     readRecords(tx),
     requestResult(tx.objectStore(SETTINGS_STORE).get(IMPORT_EPOCH)),
+    readEditors(tx),
   ]);
+  const { editors, pending } = extractFiles(stored);
   const names = attachmentNames([...records.recipes, ...records.documents], records.notes);
+  if (!compare) {
+    for (const draft of editors.drafts) {
+      for (const file of draftAttachments(draft)) {
+        if (!names.has(file.id)) names.set(file.id, file.name);
+      }
+    }
+  }
   const store = tx.objectStore(ATTACHMENTS_STORE);
   const compareIds = compare && new Set(compare.attachments.map((file) => file.id));
   const results = await Promise.all(
     [...names]
       .filter(([id]) => !compareIds || compareIds.has(id))
       .map(async ([id, name]) => {
-        const file = await requestResult<Blob | undefined>(store.get(id));
+        const file =
+          (!compare && pending.get(id)) || (await requestResult<Blob | undefined>(store.get(id)));
         if (!file) return undefined;
         return { id, name: name || '附件', type: file.type, blob: file };
       }),
   );
   const files = results.filter((file): file is SourceFile => !!file);
   const header = {
-    version: CURRENT_BACKUP_VERSION as 4,
+    version: 4 as const,
     exportedAt: new Date().toISOString(),
     ...records,
   };
-  return { files, header, epoch };
+  return { files, header, epoch, editors };
 }
 
 export async function readSnapshot(compare: LifeManualBackup, progress?: Progress) {
-  const { header, files, epoch } = await readSource(compare);
+  if (compare.personal) await verifyVault(compare.personal.vault);
+  const { header, files, epoch, editors } = await readSource(compare);
+  const preferences = compare.personal ? readPreferences() : undefined;
+  const vault = compare.personal?.vault ? await readVault() : null;
   const attachments: BackupFile[] = [];
   for (const [index, { blob, ...info }] of files.entries()) {
     const parts: string[] = [];
@@ -1023,11 +1061,17 @@ export async function readSnapshot(compare: LifeManualBackup, progress?: Progres
     attachments.push({ ...info, data: parts.join('') });
     progress?.(index + 1, files.length);
   }
-  return { backup: { ...header, attachments }, epoch };
+  return { backup: { ...header, attachments }, epoch, editors, preferences, vault };
 }
 
 export async function exportBackup(progress?: Progress) {
-  const { header, files } = await readSource();
+  const { header: records, files, editors } = await readSource();
+  const personal = {
+    ...editors,
+    preferences: readPreferences(),
+    vault: await packVault(await readVault()),
+  };
+  const header = { ...records, version: CURRENT_BACKUP_VERSION as 5, personal };
   // Validate all records and references before encoding. Data is generated from source Blobs.
   parseBackup({
     ...header,
@@ -1036,35 +1080,110 @@ export async function exportBackup(progress?: Progress) {
   return backupBlob(header, files, progress);
 }
 
+// Restore unsaved files as pending File objects, not as committed attachments.
+// Give them fresh IDs so saving an imported draft cannot overwrite a local file.
+function attachDraftFiles(draft: Draft, files: Map<string, File>, committed: Set<string>) {
+  for (const ref of draftAttachments(draft)) {
+    if (ref.file || (committed.has(ref.id) && ref !== draft.value.audio)) continue;
+    const file = files.get(ref.id);
+    if (!file) throw new Error('草稿缺少关联附件');
+    ref.file = file;
+    const id = crypto.randomUUID();
+    if (draft.value.coverId === ref.id) draft.value.coverId = id;
+    ref.id = id;
+  }
+}
+
+async function keepDraftFiles(tx: IDBTransaction, drafts: Draft[]) {
+  const store = tx.objectStore(ATTACHMENTS_STORE);
+  await Promise.all(
+    drafts.map(async (draft) => {
+      const files = new Map<string, File>();
+      await Promise.all(
+        draftAttachments(draft).map(async (ref) => {
+          if (ref.file) return;
+          const data = await requestResult<Blob | undefined>(store.get(ref.id));
+          if (data) files.set(ref.id, new File([data], ref.name, { type: data.type }));
+        }),
+      );
+      attachDraftFiles(draft, files, new Set());
+    }),
+  );
+}
+
 export async function importBackup(
   incoming: LifeManualBackup,
   snapshot: Awaited<ReturnType<typeof readSnapshot>>,
   options: ImportOptions,
   progress?: Progress,
-): Promise<void> {
-  const backup = planImport(snapshot.backup, incoming, options);
-  const files = await decodeFiles(backup.attachments, progress);
+): Promise<string | undefined> {
+  const extra = incoming.personal;
+  const replace = options.mode === 'replace';
+  const ciphertext = extra?.vault?.ciphertext;
+  const restoreVault =
+    !!ciphertext && ciphertext !== snapshot.vault && (options.restoreVault ?? !snapshot.vault);
+  if (restoreVault && snapshot.vault) {
+    if (!options.verifyVaultPasswords) throw new Error('替换密码本前请验证主密码');
+    await options.verifyVaultPasswords();
+  }
+  const planned = planImport(snapshot.backup, incoming, options);
+  const recordIds = new Set(
+    attachmentNames([...planned.recipes, ...planned.documents], planned.notes).keys(),
+  );
+  const backup = {
+    ...planned,
+    attachments: planned.attachments.filter((f) => recordIds.has(f.id)),
+  };
+  const localKeys = new Set(snapshot.editors.drafts.map((d) => d.key));
+  const drafts = structuredClone(
+    (extra?.drafts ?? []).filter((d) => (replace ? !options.keepDrafts : !localKeys.has(d.key))),
+  );
+  const shopping =
+    extra?.shopping && (replace ? !options.keepShopping : !snapshot.editors.shopping)
+      ? extra.shopping
+      : null;
+  const needed = new Set(drafts.flatMap(draftAttachments).map((f) => f.id));
+  const included = new Map(backup.attachments.map((f) => [f.id, f]));
+  for (const f of incoming.attachments) if (needed.has(f.id)) included.set(f.id, f);
+  const files = await decodeFiles([...included.values()], progress);
+  const decoded = new Map(files.map((f) => [f.id, f.value]));
+  for (const draft of drafts) attachDraftFiles(draft, decoded, recordIds);
+  if (restoreVault && (await readVault()) !== snapshot.vault)
+    throw new Error('本机密码本已改变，请重新导入');
   await draftQueue.catch(() => undefined);
   const database = await openDatabase();
   const tx = database.transaction(backupStores, 'readwrite');
   database.close();
   const done = complete(tx);
+  let preferencesWritten = false;
   try {
     const settings = tx.objectStore(SETTINGS_STORE);
-    const [current, epoch] = await Promise.all([
+    const [current, epoch, local] = await Promise.all([
       readRecords(tx),
       requestResult(settings.get(IMPORT_EPOCH)),
+      readEditors(tx),
     ]);
     if (
       epoch !== snapshot.epoch ||
+      signature(extractFiles(local).editors) !== signature(snapshot.editors) ||
       groups.some((group) => signature(current[group]) !== signature(snapshot.backup[group]))
     )
       throw new Error('预览期间本机记录有变化，请重新选择备份并核对');
-    if (options.mode === 'replace') {
+    if (replace) {
+      if (options.keepDrafts) await keepDraftFiles(tx, local.drafts);
       for (const group of [...groups, ATTACHMENTS_STORE]) tx.objectStore(group).clear();
       settings.put(crypto.randomUUID(), DRAFT_EPOCH);
-      clearEditorDrafts(settings, !options.keepDrafts, !options.keepShopping);
+      for (const d of local.drafts) settings.delete(EDITOR_DRAFT_PREFIX + d.key);
+      if (!options.keepShopping) settings.delete(EDITOR_DRAFT_PREFIX + SHOPPING_LIST_KEY);
+      if (options.keepDrafts) drafts.push(...local.drafts);
     }
+    for (const { key, ...draft } of drafts)
+      settings.put({ ...draft, token: crypto.randomUUID() }, EDITOR_DRAFT_PREFIX + key);
+    if (shopping)
+      settings.put(
+        { ...shopping, token: crypto.randomUUID() },
+        EDITOR_DRAFT_PREFIX + SHOPPING_LIST_KEY,
+      );
     if (options.mode === 'merge') {
       const removed = new Set<string>();
       for (const group of ['recipes', 'documents', 'notes'] as const) {
@@ -1082,7 +1201,7 @@ export async function importBackup(
     settings.delete('pre-import-backup');
     for (const group of groups) for (const item of backup[group]) tx.objectStore(group).put(item);
     const attachments = tx.objectStore(ATTACHMENTS_STORE);
-    for (const file of files) attachments.put(file.value, file.id);
+    for (const file of files) if (recordIds.has(file.id)) attachments.put(file.value, file.id);
     // Verify before commit: IndexedDB can still roll back records, drafts and files together.
     const checks = ([...groups, ATTACHMENTS_STORE] as const).map(async (group) => {
       const keys = new Set(await requestResult(tx.objectStore(group).getAllKeys()));
@@ -1093,7 +1212,16 @@ export async function importBackup(
       );
     });
     if (!(await Promise.all(checks)).every(Boolean)) throw new Error('导入结果校验失败');
+    if (extra && snapshot.preferences) {
+      if (signature(readPreferences()) !== signature(snapshot.preferences))
+        throw new Error('预览期间个人偏好或历史记录有变化，请重新选择备份');
+      preferencesWritten = true;
+      writePreferences(
+        replace ? extra.preferences : mergePreferences(snapshot.preferences, extra.preferences),
+      );
+    }
     await done;
+    if (shopping) announceChange('shopping');
     announceChange(options.mode === 'replace' ? 'reset' : 'records');
   } catch (error) {
     try {
@@ -1102,7 +1230,17 @@ export async function importBackup(
       /* Already aborted by IndexedDB. */
     }
     await done.catch(() => undefined);
+    if (preferencesWritten && snapshot.preferences) writePreferences(snapshot.preferences);
     throw error;
+  }
+  // A separate IndexedDB database cannot share the handbook write transaction.
+  // Only touch it after the handbook commits, never overwriting a concurrent change.
+  if (restoreVault) {
+    try {
+      await writeVault(snapshot.vault, ciphertext, true);
+    } catch {
+      return '手册已恢复，但密码本写入失败。本机密码本未被覆盖，请检查空间或其他窗口的更改后重新导入。';
+    }
   }
 }
 

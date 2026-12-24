@@ -21,7 +21,7 @@ export async function encodeFile(blob: Blob, consume: (data: string) => void) {
   }
 }
 
-// Retain the v4 JSON format while avoiding one large JS string containing every photo.
+// Keep the attachment array last so photos can be written in blocks without one huge JS string.
 export async function backupBlob(
   header: Omit<LifeManualBackup, 'attachments'>,
   files: SourceFile[],

@@ -255,7 +255,7 @@ function NoteEditor({ initialNote, start: quick, onClose, onSave }: Props) {
         } else if (!savingRef.current && !mediaBusy && draft.ready) void draft.close(onClose);
       }}
       onSave={() => void save()}
-      saveLabel="保存随记"
+      saveLabel={initialNote ? '保存修改' : '保存随记'}
       canSave={!!(content.trim() || photos.length || preview) && !mediaBusy}
       busy={saving || changing || dictating || photosBusy || importing}
       suspended={photosBusy}

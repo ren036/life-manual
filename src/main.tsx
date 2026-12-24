@@ -1,4 +1,5 @@
 import { resumeStandalonePage } from './resumePage';
+import { themeKey } from './preferences';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createTheme, localStorageColorSchemeManager, MantineProvider } from '@mantine/core';
@@ -17,6 +18,7 @@ import './reading.css';
 import './studio.css';
 import './photography.css';
 import './documents.css';
+import './vault.css';
 import './journal.css';
 
 const theme = createTheme({
@@ -52,7 +54,7 @@ const theme = createTheme({
 });
 
 const colorSchemeManager = localStorageColorSchemeManager({
-  key: 'mantine-color-scheme-value',
+  key: themeKey,
 });
 
 // 旧版本使用 #recipes/id 一类地址；HashRouter 使用 #/recipes/id。

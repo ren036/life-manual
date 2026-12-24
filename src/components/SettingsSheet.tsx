@@ -151,6 +151,71 @@ export function SettingsSheet({
   );
   const content = (
     <Stack className="settings-content" gap="sm">
+      <h2 className="profile-section-title">备份与恢复</h2>
+      {backupOverdue && !pendingBackup && (
+        <Text size="sm" fw={600} mt="md" role="status">
+          {lastBackupAt
+            ? '最近 30 天未确认备份，建议现在备份。'
+            : '尚未确认过全量备份，建议将备份文件存到设备之外。'}
+        </Text>
+      )}
+      <Action
+        icon={<Download size={18} />}
+        title={exporting ? '正在生成备份…' : '一键全量备份'}
+        disabled={!!activity}
+        color={backupOverdue ? 'orange' : 'pine'}
+        description={
+          lastBackupAt
+            ? `上次确认备份：${new Date(lastBackupAt).toLocaleDateString('zh-CN')}${daysSinceExport && daysSinceExport > 0 ? `（${daysSinceExport} 天前）` : ''}`
+            : '尚未确认备份'
+        }
+        onClick={onExport}
+      />
+      {!!pendingBackup && (
+        <Paper withBorder radius="lg">
+          <Stack gap="xs">
+            <Text size="sm" fw={600}>
+              已发起下载，文件保存好了吗？
+            </Text>
+            <Text size="xs" c="dimmed">
+              {new Date(pendingBackup).toLocaleString('zh-CN')} · 确认后才会更新备份提醒。
+            </Text>
+            <Group grow>
+              <Button variant="default" onClick={() => resolveBackup(false)}>
+                未保存
+              </Button>
+              <Button onClick={() => resolveBackup(true)}>确认已保存</Button>
+            </Group>
+          </Stack>
+        </Paper>
+      )}
+      <FileButton
+        accept="application/json,.json"
+        resetRef={resetFile}
+        onChange={(file) => {
+          resetFile.current?.();
+          if (file) onImport(file);
+        }}
+      >
+        {({ onClick }) => (
+          <Action
+            icon={<Upload size={18} />}
+            title="从备份恢复"
+            description="选择手册备份，预览后合并或覆盖"
+            disabled={!!activity}
+            onClick={onClick}
+          />
+        )}
+      </FileButton>
+      {activity && (
+        <Text size="sm" c="pine" role="status">
+          {activity}
+        </Text>
+      )}
+      <Text className="settings-hint" c="dimmed" size="xs" mt="xs" mb="sm">
+        全量备份包含加密的密码本，以及记录、附件、草稿、清单、收藏、历史和偏好设置。内置图库和缓存不导出。密码本以外的数据未加密，请妥善保管文件。
+      </Text>
+      <h2 className="profile-section-title">设备与存储</h2>
       <Paper withBorder radius="lg">
         <Group gap="sm" mb="sm">
           <ThemeIcon variant="light" radius="xl">
@@ -192,69 +257,6 @@ export function SettingsSheet({
           {message}
         </Text>
       )}
-      <h2 className="profile-section-title">备份与恢复</h2>
-      {backupOverdue && !pendingBackup && (
-        <Text size="sm" fw={600} mt="md" role="status">
-          {lastBackupAt
-            ? '最近 30 天未确认备份，建议现在备份。'
-            : '尚未确认过完整备份，建议将备份文件存到设备之外。'}
-        </Text>
-      )}
-      <Action
-        icon={<Download size={18} />}
-        title={exporting ? '正在生成备份…' : '导出完整备份'}
-        disabled={!!activity}
-        color={backupOverdue ? 'orange' : 'pine'}
-        description={
-          lastBackupAt
-            ? `上次确认备份：${new Date(lastBackupAt).toLocaleDateString('zh-CN')}${daysSinceExport && daysSinceExport > 0 ? `（${daysSinceExport} 天前）` : ''}`
-            : '尚未确认备份'
-        }
-        onClick={onExport}
-      />
-      {!!pendingBackup && (
-        <Paper withBorder radius="lg">
-          <Stack gap="xs">
-            <Text size="sm" fw={600}>
-              已发起下载，文件保存好了吗？
-            </Text>
-            <Text size="xs" c="dimmed">
-              {new Date(pendingBackup).toLocaleString('zh-CN')} · 确认后才会更新备份提醒。
-            </Text>
-            <Group grow>
-              <Button variant="default" onClick={() => resolveBackup(false)}>
-                未保存
-              </Button>
-              <Button onClick={() => resolveBackup(true)}>确认已保存</Button>
-            </Group>
-          </Stack>
-        </Paper>
-      )}
-      <FileButton
-        accept="application/json,.json"
-        resetRef={resetFile}
-        onChange={(file) => {
-          resetFile.current?.();
-          if (file) onImport(file);
-        }}
-      >
-        {({ onClick }) => (
-          <Action
-            icon={<Upload size={18} />}
-            title="从备份恢复"
-            disabled={!!activity}
-            onClick={onClick}
-          />
-        )}
-      </FileButton>
-      {activity && (
-        <Text size="sm" c="pine" role="status">
-          {activity}
-        </Text>
-      )}
-      <Text className="settings-hint" c="dimmed" size="xs" mt="xs" mb="sm">
-        备份包含已保存的记录、回收站和关联附件，不含编辑草稿及采购清单。换机前请将备份保存到其他位置。
-      </Text>
       <h2 className="profile-section-title">整理与管理</h2>
       <Action icon={<Tags size={18} />} title="批量整理" onClick={onOpenOrganize} />
       <Action
@@ -278,8 +280,8 @@ export function SettingsSheet({
         </Text>
         <Action
           icon={<Trash2 size={18} />}
-          title="清空全部数据"
-          description="删除所有记录、附件和回收站内容"
+          title="清空手册数据"
+          description="删除记录、附件和回收站内容，保留独立密码本"
           color="red"
           disabled={!!activity}
           onClick={onClearData}

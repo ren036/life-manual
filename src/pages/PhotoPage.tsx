@@ -238,7 +238,7 @@ export function PhotoPage({
               ? '搜索收藏和导入的参考图'
               : templates
                 ? '搜索轮廓模板'
-                : '搜索海边日落、雨天街道、咖啡馆…'
+                : '搜索场景、主题或摄影师'
           }
           aria-description="用空格组合多个关键词，搜索照片名称、构图主题或摄影师"
           autoComplete="off"

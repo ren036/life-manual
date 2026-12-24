@@ -961,6 +961,8 @@ button.photo-cache {
   .photo-page .photo-import {
     font-size: 13px;
     gap: 4px;
+    min-width: 44px;
+    justify-content: center;
   }
   .photo-page .gallery-info {
     margin-block: 2px 8px;

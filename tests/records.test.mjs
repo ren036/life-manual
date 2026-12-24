@@ -14,6 +14,67 @@ after(() => vite.close());
 const { folderFor, inCabinet, cleanWarranty, validWarranty, warrantyEnd, copyableFields } =
   await vite.ssrLoadModule('/src/documentCabinet.ts');
 const { makePdf } = await vite.ssrLoadModule('/src/scanPdf.ts');
+const { createVault, sealVault, unlockVault, generatePassword, VaultError, readVaultBackup } =
+  await vite.ssrLoadModule('/src/vault.ts');
+
+test('密码本加密全部字段，重复保存更换随机数，错误主密码或损坏文件无法打开', async () => {
+  const master = '测试专用密码-123456789';
+  const entries = [
+    {
+      id: 'demo-record-id',
+      name: '测试网络',
+      category: 'Wi-Fi 密码',
+      account: 'example-account',
+      password: ' example-secret ',
+      url: 'example.org',
+      notes: '仅供测试',
+    },
+  ];
+  const vault = await createVault(master, entries);
+  assert.equal(vault.key.extractable, false);
+  const saved = await sealVault(vault);
+  for (const text of [master, ...Object.values(entries[0])]) assert.ok(!saved.includes(text));
+  const file = JSON.parse(saved);
+  assert.notEqual(file.iv, JSON.parse(await sealVault(vault)).iv);
+  assert.deepEqual((await unlockVault(saved, master)).entries, entries);
+  await assert.rejects(unlockVault(saved, 'incorrect'), VaultError);
+  const damaged = Buffer.from(file.data, 'base64');
+  damaged[0] ^= 1;
+  file.data = damaged.toString('base64');
+  await assert.rejects(unlockVault(JSON.stringify(file), master), VaultError);
+  await assert.rejects(unlockVault('{"version":4}', master), VaultError);
+});
+
+test('密码本允许四位数字主密码，保留前导零，拒绝不足四位的输入', async () => {
+  await assert.rejects(createVault('123'), VaultError);
+  await assert.rejects(createVault('    '), VaultError);
+  const saved = await sealVault(await createVault('0123'));
+  const backup = await unlockVault(saved, '0123');
+  await assert.rejects(unlockVault(saved, '123'), VaultError);
+  const restored = await createVault('0123', backup.entries);
+  assert.deepEqual((await unlockVault(await sealVault(restored), '0123')).entries, []);
+});
+
+test('更换主密码后新旧备份分别使用导出时的主密码', async () => {
+  const before = await createVault('original-test-password');
+  const afterChange = await createVault('6789', before.entries);
+  assert.notEqual(before.salt, afterChange.salt);
+  const saved = await sealVault(afterChange);
+  await assert.rejects(unlockVault(saved, 'original-test-password'), VaultError);
+  assert.deepEqual((await unlockVault(saved, '6789')).entries, []);
+  assert.deepEqual(
+    (await unlockVault(await sealVault(before), 'original-test-password')).entries,
+    [],
+  );
+});
+
+test('生成的密码有 20 位并包含大小写字母、数字和符号', () => {
+  for (let i = 0; i < 32; i++) {
+    const password = generatePassword();
+    assert.equal(password.length, 20);
+    for (const pattern of [/[a-z]/, /[A-Z]/, /[0-9]/, /[!@]/]) assert.match(password, pattern);
+  }
+});
 
 const { parseTags, planOrganization } = await vite.ssrLoadModule('/src/categories.ts');
 const { practiceSet, practiceTips, exercises, changePlan, recentPhotos } =
@@ -26,7 +87,8 @@ const { recordText, searchTerms, searchHits, recordSummary, recordImage } =
   await vite.ssrLoadModule('/src/library.ts');
 const { layoutColumn, visibleCards } = await vite.ssrLoadModule('/src/photoWindow.ts');
 const { isBackupOverdue } = await vite.ssrLoadModule('/src/dataSafety.ts');
-const { toggleFilter } = await vite.ssrLoadModule('/src/filters.ts');
+const { toggleFilter, filterOptions, matchesSelection } =
+  await vite.ssrLoadModule('/src/filters.ts');
 const { parseBackup, draftIsCurrent, referencedFileIds } = await vite.ssrLoadModule(
   '/src/storage/database.ts',
 );
@@ -109,6 +171,151 @@ const oldBackup = {
   tasks: [],
   attachments: [],
 };
+
+const { extractFiles, packVault, verifyVault, mergePreferences, draftAttachments } =
+  await vite.ssrLoadModule('/src/storage/personalBackup.ts');
+const { favoritePhotoKey, photoPlanKey, themeKey, recentPhotoKey, searchKeys } =
+  await vite.ssrLoadModule('/src/preferences.ts');
+
+test('全量备份保留密码本原密文并校验损坏，不导出主密码和明文', async () => {
+  const master = 'backup-demo-master';
+  const vault = await createVault(master, [
+    {
+      id: 'demo-id',
+      category: '其他',
+      name: 'demo-name',
+      password: 'demo-password',
+      account: 'demo-account',
+      url: '',
+      notes: '',
+    },
+  ]);
+  const ciphertext = await sealVault(vault);
+  const packed = await packVault(ciphertext);
+  const header = {
+    ...oldBackup,
+    version: 5,
+    notes: [],
+    personal: { vault: packed, preferences: {}, shopping: null, drafts: [] },
+  };
+  const text = await (await backupBlob(header, [])).text();
+  for (const field of [master, 'demo-name', 'demo-password', 'demo-account'])
+    assert.equal(text.includes(field), false);
+  const parsed = parseBackup(JSON.parse(text));
+  assert.equal(parsed.personal.vault.ciphertext, ciphertext);
+  await verifyVault(parsed.personal.vault);
+  assert.deepEqual(
+    (await unlockVault(parsed.personal.vault.ciphertext, master)).entries,
+    vault.entries,
+  );
+  await assert.rejects(verifyVault({ ...packed, checksum: 'incorrect' }), /校验失败/);
+  await assert.rejects(packVault('{"entries":[]}'), /密文格式/);
+  assert.equal(await packVault(null), null);
+});
+
+test('第 5 版保留随记、资料、菜谱步骤和下厨草稿的文件及采购勾选状态', async () => {
+  const pending = (id, type = 'image/jpeg') => ({
+    id,
+    name: id,
+    type,
+    file: new File([id], id, { type }),
+  });
+  const draft = (key, value) => ({ key, revision: 'null', value });
+  const shopping = createGroceryList([{ id: 'food', title: '煎蛋', ingredients: ['鸡蛋2个'] }]);
+  shopping.items[0].checked = true;
+  const original = {
+    shopping,
+    drafts: [
+      draft('note:new', {
+        content: '未写完',
+        audio: pending('录音', 'audio/mp4'),
+        photos: [pending('照片')],
+      }),
+      draft('recipes:new:', {
+        title: '草稿',
+        files: [],
+        steps: [{ id: 's', text: '加水', attachments: [pending('步骤图')] }],
+      }),
+      draft('documents:new:', {
+        title: '说明',
+        files: [pending('说明书', 'application/pdf')],
+        steps: [],
+      }),
+      draft('cooking:food:new', { notes: '少油', files: [pending('成品')] }),
+    ],
+  };
+  const { editors, pending: blobs } = extractFiles(original);
+  assert.equal(blobs.size, 5);
+  assert.equal(await blobs.get('录音').text(), '录音');
+  assert.ok(original.drafts[0].value.audio.file instanceof File);
+  const refs = editors.drafts.flatMap(draftAttachments);
+  assert.ok(refs.every((ref) => !('file' in ref)));
+  const backup = {
+    ...oldBackup,
+    version: 5,
+    notes: [],
+    personal: { ...editors, preferences: {}, vault: null },
+    attachments: refs.map((ref) => ({ ...ref, data: Buffer.from(ref.id).toString('base64') })),
+  };
+  const result = parseBackup(JSON.parse(JSON.stringify(backup)));
+  assert.equal(result.personal.shopping.items[0].checked, true);
+  assert.equal(result.attachments.length, 5);
+  assert.throws(() => parseBackup({ ...backup, attachments: backup.attachments.slice(1) }), /缺少/);
+  const expired = {
+    id: 'trash',
+    content: '',
+    title: '旧随记',
+    mood: '开心',
+    createdAt: 1,
+    deletedAt: 2,
+  };
+  const clean = prepareTrash({ ...result, notes: [expired] }, Date.now(), false);
+  assert.equal(clean.count, 1);
+  assert.equal(clean.backup.attachments.length, 5);
+});
+
+test('合并只接收允许的个人设置，摄影按编号去重，本机完成状态、主题和历史优先', () => {
+  const incoming = {
+    [themeKey]: 'dark',
+    [favoritePhotoKey]: ['p2', 'p1'],
+    [photoPlanKey]: [
+      { id: 'p2', done: false },
+      { id: 'p1', done: true },
+    ],
+    [recentPhotoKey]: ['p2'],
+    [searchKeys.records]: ['1', '2', '3', '4', '5', '6'],
+  };
+  const merged = mergePreferences(
+    {
+      [themeKey]: 'light',
+      [favoritePhotoKey]: ['p1'],
+      [photoPlanKey]: [{ id: 'p2', done: true }],
+      [searchKeys.records]: ['本机'],
+    },
+    incoming,
+  );
+  assert.deepEqual(merged[favoritePhotoKey], ['p1', 'p2']);
+  assert.equal(merged[themeKey], 'light');
+  assert.equal(merged[photoPlanKey][0].done, true);
+  assert.deepEqual(merged[searchKeys.records], ['本机', '1', '2', '3', '4', '5']);
+  const personal = { preferences: incoming, drafts: [], vault: null, shopping: null };
+  const read = (changes) =>
+    parseBackup({ ...oldBackup, version: 5, notes: [], personal: { ...personal, ...changes } });
+  assert.deepEqual(read({}).personal.preferences, incoming);
+  assert.throws(() => read({ preferences: { 'life-manual:changed': ['wrong'] } }), /偏好/);
+  assert.throws(
+    () => read({ preferences: { [photoPlanKey]: [{ id: 'a', done: 'bad' }] } }),
+    /偏好/,
+  );
+  assert.throws(
+    () => read({ drafts: [{ key: 'initialized', value: {}, revision: '{}' }] }),
+    /草稿/,
+  );
+  assert.throws(() => read({ shopping: { items: [null] } }), /清单/);
+  assert.throws(() => parseBackup({ ...oldBackup, version: 5, notes: [] }), /草稿/);
+  for (const version of [1, 2, 3, 4])
+    assert.equal(parseBackup({ ...oldBackup, version }).personal, undefined);
+});
 
 test('旧备份保留历史待办、重复规则及关联记录', () => {
   const task = {
@@ -769,6 +976,39 @@ test('冲突对比列出实际变化的步骤、照片与识别文字', () => {
     '识别文字',
   );
 });
+test('手册和密码本备份选错入口时给出对应恢复路径', async () => {
+  const saved = await sealVault(await createVault('1234'));
+  assert.equal(await readVaultBackup(new File([saved], 'vault.json')), saved);
+  assert.throws(() => parseBackup(JSON.parse(saved)), /从密码本备份恢复/);
+  const backup = JSON.stringify({ version: 5, recipes: [], documents: [] });
+  await assert.rejects(
+    readVaultBackup(new File([backup], 'backup.json')),
+    /设置与数据.*从备份恢复/,
+  );
+  await assert.rejects(readVaultBackup(new File(['{'], 'damaged.json')), /无法读取/);
+});
+
+test('组合筛选同时检查最近查看、分类、有效期和重要状态，隐藏资料不泄露标签', () => {
+  const item = {
+    id: 'abc',
+    category: '保修说明',
+    important: true,
+    expiryDate: '2026-12-27',
+    tags: ['家电'],
+  };
+  const doc = { kind: 'document', item };
+  const hidden = { kind: 'document', item: { ...item, masked: true } };
+  const active = ['recent-docs', 'category:保修说明', 'week', 'saved'];
+  const match = (record, selection, recent = ['abc']) =>
+    matchesSelection(record, 'document', selection, '', '2026-12-24', recent);
+  assert.equal(match(doc, active), true);
+  assert.equal(match(doc, active, []), false);
+  assert.equal(match(doc, [...active, 'pinned']), false);
+  assert.equal(match(doc, [...active, 'tag:家电']), true);
+  assert.equal(match(hidden, [...active, 'tag:家电']), false);
+  assert.ok(!filterOptions('document', [hidden]).some((option) => option.value === 'tag:家电'));
+});
+
 test('组合筛选可逐一取消，同类互斥，多个标签可叠加', () => {
   const active = ['category:装修', 'saved', 'week', 'tag:a'];
   assert.deepEqual(toggleFilter(active, 'expired'), ['category:装修', 'saved', 'tag:a', 'expired']);

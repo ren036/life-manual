@@ -1,8 +1,100 @@
 import { Drawer } from './BackLayers';
 import { Box, Button, Group, Stack, Text } from '@mantine/core';
 import { modals } from '@mantine/modals';
-import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronUp, ChevronDown, Keyboard } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { advanceOnEnter, useEditorKeyboard } from '../hooks/useEditorKeyboard';
 import './EditorSheet.css';
+
+// Shared viewport and keyboard handling. Each editor owns its save and discard policy.
+export function EditorFrame({
+  title,
+  locked,
+  suspended = false,
+  onClose,
+  closeLabel,
+  children,
+  height = '92dvh',
+}: {
+  height?: string;
+  title: ReactNode;
+  locked: boolean;
+  suspended?: boolean;
+  onClose: () => void;
+  closeLabel: string;
+  children: ReactNode;
+}) {
+  const { setRoot, viewport, field, previous, next } = useEditorKeyboard();
+
+  return (
+    <Drawer
+      opened
+      onClose={() => {
+        if (!locked) onClose();
+      }}
+      trapFocus={!suspended}
+      position="bottom"
+      radius="xl"
+      size={viewport.keyboard ? viewport.height : `min(${height}, ${viewport.height}px)`}
+      title={
+        <>
+          {title}
+          {viewport.keyboard && field && (
+            <span className="editor-keys" onMouseDown={(event) => event.preventDefault()}>
+              <button
+                type="button"
+                aria-label="上一项"
+                disabled={!previous}
+                onClick={() => previous?.focus({ preventScroll: true })}
+              >
+                <ChevronUp size={21} />
+              </button>
+              <button
+                type="button"
+                aria-label="下一项"
+                disabled={!next}
+                onClick={() => next?.focus({ preventScroll: true })}
+              >
+                <ChevronDown size={21} />
+              </button>
+              <button type="button" aria-label="收起键盘" onClick={() => field.blur()}>
+                <Keyboard size={18} />
+                收起
+              </button>
+            </span>
+          )}
+        </>
+      }
+      classNames={{
+        content: viewport.keyboard ? 'editor-sheet editor-sheet--typing' : 'editor-sheet',
+        body: 'editor-sheet__body',
+        header: 'editor-sheet__header',
+      }}
+      styles={{
+        inner: { top: viewport.top, bottom: 'auto', height: viewport.height },
+      }}
+      closeButtonProps={{
+        disabled: locked,
+        size: 44,
+        'aria-label': closeLabel,
+      }}
+      closeOnClickOutside={!locked}
+      closeOnEscape={!locked}
+      overlayProps={{ backgroundOpacity: 0.42, blur: 3 }}
+    >
+      <div
+        className="editor-sheet__workspace"
+        ref={setRoot}
+        onKeyDown={(event) => {
+          if (viewport.keyboard || window.matchMedia('(pointer: coarse)').matches)
+            advanceOnEnter(event);
+        }}
+      >
+        {children}
+      </div>
+    </Drawer>
+  );
+}
 
 interface Props {
   title: ReactNode;
@@ -44,48 +136,14 @@ export function EditorSheet({
   draft,
 }: Props) {
   const locked = busy || suspended;
-  const [viewport, setViewport] = useState<{ height: number; top: number }>();
   const [discardError, setDiscardError] = useState('');
-  useEffect(() => {
-    const visual = window.visualViewport;
-    if (!visual) return;
-    const update = () => setViewport({ height: visual.height, top: visual.offsetTop });
-    update();
-    visual.addEventListener('resize', update);
-    visual.addEventListener('scroll', update);
-    return () => {
-      visual.removeEventListener('resize', update);
-      visual.removeEventListener('scroll', update);
-    };
-  }, []);
-
   return (
-    <Drawer
-      opened
-      onClose={onClose}
-      trapFocus={!suspended}
-      position="bottom"
-      radius="xl"
-      size={viewport ? `min(92dvh, ${viewport.height}px)` : '92dvh'}
+    <EditorFrame
       title={title}
-      classNames={{
-        content: 'editor-sheet',
-        body: 'editor-sheet__body',
-        header: 'editor-sheet__header',
-      }}
-      styles={{
-        inner: viewport
-          ? { top: viewport.top, bottom: 'auto', height: viewport.height }
-          : undefined,
-      }}
-      closeButtonProps={{
-        disabled: locked || !draft.ready,
-        size: 44,
-        'aria-label': '关闭并保留草稿',
-      }}
-      closeOnClickOutside={!locked && draft.ready}
-      closeOnEscape={!locked && draft.ready}
-      overlayProps={{ backgroundOpacity: 0.42, blur: 3 }}
+      locked={locked || !draft.ready}
+      onClose={onClose}
+      suspended={suspended}
+      closeLabel="关闭并保留草稿"
     >
       <form
         className="editor-sheet__form"
@@ -121,7 +179,16 @@ export function EditorSheet({
               {error || discardError}
             </Text>
           )}
-          <Group justify="space-between" wrap="nowrap" gap="xs">
+          <Group
+            justify="space-between"
+            wrap="nowrap"
+            gap="xs"
+            className={
+              draft.invalidated || draft.conflict || draft.contested || draft.status === 'error'
+                ? undefined
+                : 'editor-sheet__draft'
+            }
+          >
             {draft.invalidated ? (
               <Text c="red" size="sm" role="alert">
                 另一窗口已清空或覆盖数据，无法保存。请复制需要保留的内容后关闭。
@@ -193,6 +260,6 @@ export function EditorSheet({
           </Button>
         </Stack>
       </form>
-    </Drawer>
+    </EditorFrame>
   );
 }

@@ -2,12 +2,14 @@ import { isTrashExpired } from '../dataSafety';
 import { allAttachments, attachmentIds, recordAttachments, noteAttachments } from '../attachments';
 import type { AppData, Attachment, DocumentItem, Recipe, NoteEntry, TaskItem } from '../types';
 import { signature } from './revisions';
+import { draftAttachments, type PersonalBackup } from './personalBackup';
 
 export interface BackupFile extends Attachment {
   data: string;
 }
 export interface LifeManualBackup extends AppData {
-  version: 4;
+  version: 4 | 5;
+  personal?: PersonalBackup;
   exportedAt: string;
   attachments: BackupFile[];
 }
@@ -22,6 +24,8 @@ export type ImportOptions = {
   keepDrafts: boolean;
   keepShopping: boolean;
   renewExpired?: boolean;
+  restoreVault?: boolean;
+  verifyVaultPasswords?: () => Promise<void>;
 };
 const labels = { recipes: '菜谱', documents: '资料', notes: '随记', tasks: '待办' };
 function key(group: Group, id: string) {
@@ -174,6 +178,8 @@ export function prepareTrash(source: LifeManualBackup, now: number, renew: boole
   const used = new Set<string>();
   for (const group of groups)
     for (const item of backup[group]) for (const id of refs(group, item)) used.add(id);
+  for (const draft of backup.personal?.drafts ?? [])
+    for (const file of draftAttachments(draft)) used.add(file.id);
   backup.attachments = source.attachments.filter((f) => used.has(f.id));
   return { backup, count };
 }

@@ -50,8 +50,8 @@ interface DraftStep {
 }
 const metadata = ({ id, name, type }: DraftAttachment): Attachment => ({ id, name, type });
 const labels: Record<AddMode, string> = {
-  recipes: '记一道菜',
-  documents: '保存资料',
+  recipes: '记菜谱',
+  documents: '存资料',
 };
 
 function parseIngredients(value: string): string[] {
@@ -400,7 +400,7 @@ function RecordEditor({ mode, initialItem, initialCategory, onClose, onSave }: P
     <EditorSheet
       draft={draft}
       onSave={() => void submit()}
-      saveLabel={initialItem ? '保存修改' : '保存'}
+      saveLabel={initialItem ? '保存修改' : mode === 'recipes' ? '保存菜谱' : '保存资料'}
       canSave={!!(title.trim() || fallbackTitle) && !attachmentBusy}
       busy={saving || attachmentBusy}
       suspended={ocrOpen || attachmentBusy}

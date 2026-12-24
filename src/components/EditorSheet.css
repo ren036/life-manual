@@ -10,6 +10,7 @@
   flex-shrink: 0;
 }
 .mantine-Drawer-body.editor-sheet__body,
+.editor-sheet__workspace,
 .editor-sheet__form {
   display: flex;
   flex: 1;
@@ -22,10 +23,80 @@
 .editor-sheet__scroll {
   flex: 1;
   min-height: 0;
+  container-type: size;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding: 4px var(--editor-padding) 24px;
   scroll-padding-block: 12px;
+}
+
+/* Grow with the text until the field fills the usable part of the sheet.
+   The browser can then keep the caret visible inside the field itself. */
+.editor-sheet__scroll textarea.mantine-Textarea-input {
+  max-height: max(82px, calc(100cqh - 38px));
+  overflow-y: auto;
+}
+
+.editor-sheet--typing .mantine-Drawer-header.editor-sheet__header {
+  padding: max(3px, env(safe-area-inset-top)) 8px 3px var(--editor-padding);
+  gap: 4px;
+}
+.editor-sheet--typing .mantine-Drawer-title,
+.editor-sheet--typing .mantine-Drawer-title .mantine-Title-root {
+  font-size: clamp(16px, 4.6vw, 19px);
+}
+.editor-sheet--typing .mantine-Drawer-title {
+  flex: 1;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+}
+.editor-sheet--typing .mantine-Drawer-title .mantine-Text-root {
+  display: none;
+}
+.editor-keys,
+.editor-keys button {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.editor-keys button {
+  background: transparent;
+  cursor: pointer;
+  border: 0;
+  border-radius: 12px;
+  color: var(--app-ink);
+  font: 600 14px var(--mantine-font-family);
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  gap: 4px;
+}
+.editor-keys button:last-child {
+  color: var(--app-accent);
+}
+.editor-keys button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.editor-keys button:active:not(:disabled) {
+  background: var(--app-accent-soft);
+}
+.editor-sheet--typing .editor-sheet__footer {
+  padding-block: 6px;
+}
+.editor-sheet--typing .editor-sheet__draft,
+.editor-sheet--typing .editor-sheet__vault-hint {
+  display: none;
+}
+.editor-sheet--typing .editor-sheet__footer .mantine-Button-root[type='submit'] {
+  height: 44px;
+}
+@media (max-width: 360px) {
+  .editor-keys button:last-child svg {
+    display: none;
+  }
 }
 
 .editor-sheet__footer {

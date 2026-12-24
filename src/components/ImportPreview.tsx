@@ -1,5 +1,8 @@
-import { Checkbox, NativeSelect, Radio, Stack, Text } from '@mantine/core';
-import { useState, useMemo } from 'react';
+import { Checkbox, NativeSelect, PasswordInput, Radio, Stack, Text } from '@mantine/core';
+import { useState, useMemo, useRef } from 'react';
+import { unlockVault } from '../vault';
+import { favoritePhotoKey, photoPlanKey } from '../preferences';
+import type { EditorData } from '../storage/personalBackup';
 import {
   type BackupItem,
   type Decision,
@@ -46,12 +49,39 @@ export function ImportPreview({
   localBackup,
   now,
   options,
+  localVault,
+  editors,
 }: {
   backup: LifeManualBackup;
   localBackup: LifeManualBackup;
   now: number;
   options: ImportOptions;
+  localVault: string | null;
+  editors: EditorData;
 }) {
+  const extra = source.personal;
+  const ciphertext = extra?.vault?.ciphertext;
+  const [restore, setRestore] = useState(!!options.restoreVault);
+  const currentPassword = useRef('');
+  const backupPassword = useRef('');
+  function selectVault(enabled: boolean) {
+    options.restoreVault = enabled;
+    setRestore(enabled);
+    currentPassword.current = '';
+    backupPassword.current = '';
+    options.verifyVaultPasswords =
+      enabled && localVault && ciphertext
+        ? async () => {
+            const current = currentPassword.current,
+              incoming = backupPassword.current;
+            currentPassword.current = '';
+            backupPassword.current = '';
+            if (!current || !incoming) throw new Error('替换密码本需要填写两份主密码');
+            await unlockVault(localVault, current);
+            await unlockVault(ciphertext, incoming);
+          }
+        : undefined;
+  }
   const [mode, setMode] = useState(options.mode);
   const [choices, setChoices] = useState(options.choices);
   const [renew, setRenew] = useState(false);
@@ -80,6 +110,53 @@ export function ImportPreview({
           条随记、{backup.tasks.length} 个待办、{backup.attachments.length} 个附件
         </Text>
       </div>
+      {extra ? (
+        <Stack gap="xs">
+          <Text size="sm">
+            {extra.drafts.length} 份草稿 · 采购清单 {extra.shopping?.items.length ?? 0} 项 ·
+            摄影收藏 {extra.preferences[favoritePhotoKey]?.length ?? 0} 张 · 想拍{' '}
+            {extra.preferences[photoPlanKey]?.length ?? 0} 张
+          </Text>
+          {ciphertext && ciphertext !== localVault ? (
+            <>
+              <Checkbox
+                checked={restore}
+                onChange={(e) => selectVault(e.currentTarget.checked)}
+                label={localVault ? '替换本机密码本（无法撤销）' : '恢复加密密码本'}
+              />
+              {restore && localVault && (
+                <>
+                  <PasswordInput
+                    label="本机主密码"
+                    autoComplete="off"
+                    onChange={(e) => {
+                      currentPassword.current = e.currentTarget.value;
+                    }}
+                  />
+                  <PasswordInput
+                    label="备份时的主密码"
+                    autoComplete="off"
+                    onChange={(e) => {
+                      backupPassword.current = e.currentTarget.value;
+                    }}
+                  />
+                </>
+              )}
+              <Text size="xs" c="dimmed">
+                {restore ? '恢复后需用备份时的主密码解锁。' : '跳过密码本，本机密码本不变。'}
+              </Text>
+            </>
+          ) : (
+            <Text size="xs" c="dimmed">
+              {ciphertext ? '加密密码本与本机相同。' : '备份中没有密码本，本机密码本不变。'}
+            </Text>
+          )}
+        </Stack>
+      ) : (
+        <Text size="xs" c="dimmed">
+          旧版备份不包含密码本、草稿、采购清单和偏好设置。
+        </Text>
+      )}
       {!!count && (
         <Stack gap="xs">
           <Text size="sm" c="orange.9">
@@ -162,21 +239,28 @@ export function ImportPreview({
             </>
           )}
           <Text size="xs" c="dimmed">
-            合并不会清除本机草稿和采购清单。同时保留时，备份版本会另存为副本。
+            {extra
+              ? '合并摄影收藏、想拍清单和历史记录。同名草稿、已有采购清单和外观设置以本机为准。'
+              : '合并不会清除本机草稿和采购清单。'}
+            同时保留记录时，备份版本会另存为副本。
           </Text>
         </>
       ) : (
         <>
           <Text size="sm" c="red" role="alert">
-            本机记录和附件将被备份替换。备份不含草稿和采购清单，未勾选的内容会清除，无法撤销。
+            本机记录和附件将被备份替换。
+            {extra
+              ? '摄影收藏、想拍清单、历史记录和外观设置也会替换。未勾选保留的草稿和采购清单将以备份为准。'
+              : '旧版备份不含草稿和采购清单，未勾选的内容会清除。'}
+            此操作无法撤销。
           </Text>
           <Checkbox
-            label="保留本机编辑草稿"
+            label={`保留本机编辑草稿（${editors.drafts.length} 份）`}
             defaultChecked={options.keepDrafts}
             onChange={(e) => (options.keepDrafts = e.currentTarget.checked)}
           />
           <Checkbox
-            label="保留本机采购清单"
+            label={`保留本机采购清单（${editors.shopping?.items.length ?? 0} 项）`}
             defaultChecked={options.keepShopping}
             onChange={(e) => (options.keepShopping = e.currentTarget.checked)}
           />

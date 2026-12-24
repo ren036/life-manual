@@ -116,8 +116,8 @@ export function StorageReport({ onClean }: { onClean: () => void }) {
         </>
       )}
       <Text size="xs" c="dimmed">
-        预计备份大小约为 {formatBytes(report.estimate)}
-        ，包含回收站，不含未关联附件。浏览器估算的本机用量还包括草稿、文字和离线缓存。
+        已保存的记录和关联附件预计占备份 {formatBytes(report.estimate)}
+        ，包含回收站。草稿、采购清单、密码本和偏好设置另计。
       </Text>
     </Stack>
   );
@@ -142,7 +142,7 @@ function ReviewUnused({
       children: (
         <Text size="sm">
           将删除 {chosen.length} 个文件，释放约 {total(chosen)}
-          。未关联附件不在完整备份中，删除后无法恢复。
+          。未关联附件不在全量备份中，删除后无法恢复。
         </Text>
       ),
       labels: { confirm: '永久删除所选', cancel: '取消' },

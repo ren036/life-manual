@@ -1,8 +1,13 @@
 import { isStandalone, protectStandaloneData } from '../standalone';
-import { clearPersonalPreferences, recentDocumentKey, recentPhotoKey } from '../preferences';
+import {
+  clearPersonalPreferences,
+  recentDocumentKey,
+  recentPhotoKey,
+  themeKey,
+} from '../preferences';
 import { resetPageState } from './usePageState';
 import { clearThumbnails } from '../thumbnails';
-import { Stack, Text } from '@mantine/core';
+import { Stack, Text, useMantineColorScheme } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { useEffect, useState } from 'react';
 import { isBackupOverdue } from '../dataSafety';
@@ -31,6 +36,7 @@ export function useBackup(
   setTab: (tab: AppTab) => void,
   closePanel: () => void,
 ) {
+  const { setColorScheme, clearColorScheme } = useMantineColorScheme();
   const [lastBackupAt, setLastBackupAt] = useState<number | undefined>(() => {
     const value = Number(localStorage.getItem(LAST_BACKUP_KEY));
     return Number.isFinite(value) && value > 0 ? value : undefined;
@@ -98,7 +104,7 @@ export function useBackup(
       try {
         const link = document.createElement('a');
         link.href = url;
-        link.download = `生活手册备份-${localDateKey()}.json`;
+        link.download = `生活手册全量备份-${localDateKey()}.json`;
         link.click();
       } finally {
         window.setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -117,14 +123,14 @@ export function useBackup(
   function confirmClearAllData() {
     modals.openConfirmModal({
       centered: true,
-      title: '清空全部数据？',
+      title: '清空手册数据？',
       children: (
         <Stack gap="xs">
           <Text size="sm">
-            所有记录、附件、草稿、采购清单、回收站内容、拍照收藏和搜索历史都会被永久删除。内置图库会保留。
+            手册记录、附件、草稿、采购清单、回收站内容、拍照收藏和搜索历史都会被永久删除。独立密码本和内置图库会保留。
           </Text>
           <Text size="sm" c="red" fw={700}>
-            此操作无法撤销，建议先导出完整备份。
+            此操作无法撤销，建议先做一次全量备份。
           </Text>
         </Stack>
       ),
@@ -145,7 +151,7 @@ export function useBackup(
           await refresh();
           closePanel();
           setTab('home');
-          toast('全部数据已清空');
+          toast('手册数据已清空，密码本未受影响');
         } catch {
           errorToast('清空失败，请重试');
         }
@@ -163,8 +169,9 @@ export function useBackup(
       const options: ImportOptions = {
         mode: 'merge',
         choices: new Map(),
-        keepDrafts: false,
-        keepShopping: false,
+        keepDrafts: !backup.personal,
+        keepShopping: !backup.personal,
+        restoreVault: !!backup.personal?.vault && !snapshot.vault,
       };
       modals.openConfirmModal({
         centered: true,
@@ -174,6 +181,8 @@ export function useBackup(
             backup={backup}
             now={now}
             localBackup={snapshot.backup}
+            localVault={snapshot.vault}
+            editors={snapshot.editors}
             options={options}
           />
         ),
@@ -188,16 +197,32 @@ export function useBackup(
             const total = groups.reduce((n, g) => n + incoming[g].length, 0);
             if (replace && !total && count)
               throw new Error('备份中仅有过期记录，请先勾选保留过期记录');
-            await importBackup(incoming, snapshot, options, progress('正在恢复附件'));
+            const warning = await importBackup(
+              incoming,
+              snapshot,
+              options,
+              progress('正在恢复附件'),
+            );
             if (replace) {
               resetPageState();
-              localStorage.removeItem(recentDocumentKey);
-              localStorage.removeItem(recentPhotoKey);
+              if (!incoming.personal) {
+                localStorage.removeItem(recentDocumentKey);
+                localStorage.removeItem(recentPhotoKey);
+              }
+            }
+            if (incoming.personal) {
+              const theme = localStorage.getItem(themeKey);
+              if (theme === 'light' || theme === 'dark' || theme === 'auto') setColorScheme(theme);
+              else clearColorScheme();
             }
             clearThumbnails();
             await refresh();
             setTab('home');
             closePanel();
+            if (warning) {
+              errorToast(warning);
+              return;
+            }
             const choices = [...preview.conflicts.keys()].map(
               (key) => options.choices.get(key) ?? 'local',
             );
@@ -213,7 +238,8 @@ export function useBackup(
                 changed +
                 ' 条，跳过 ' +
                 skipped +
-                ' 条',
+                ' 条' +
+                (options.restoreVault ? ' · 密码本已恢复' : ''),
             );
           } catch (error) {
             errorToast(

@@ -40,6 +40,7 @@ import { NoteDetailPage } from './pages/NoteDetailPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RecordDetailPage } from './pages/RecordDetailPage';
 import { TasksPage } from './pages/TasksPage';
+import { VaultPage } from './pages/VaultPage';
 import type { LibraryRecord, SearchFocus } from './library';
 import { relatedRecordKey } from './relatedRecords';
 import { onAppUpdateAvailable } from './serviceWorker';
@@ -91,8 +92,13 @@ export default function App() {
     : location.pathname.startsWith('/documents/')
       ? 'documents'
       : 'recipes';
-  const tab: AppTab =
-    location.pathname === '/camera'
+  const inVault = location.pathname === '/vault';
+  const vaultSettings = inVault && new URLSearchParams(location.search).has('settings');
+  const tab: AppTab = inVault
+    ? vaultSettings
+      ? 'profile'
+      : 'documents'
+    : location.pathname === '/camera'
       ? 'camera'
       : location.pathname === '/profile'
         ? 'profile'
@@ -107,20 +113,35 @@ export default function App() {
                 : location.pathname === '/' || recordType === 'recipe'
                   ? 'recipes'
                   : 'records';
-  const goBack = (fallback: 'recipes' | 'profile') => {
-    if (location.state?.returnTo) navigate(-1);
+  const goBack = (fallback: 'recipes' | 'profile' | 'documents') => {
+    if (history.state?.lifeManualOverlay || location.state?.returnTo) navigate(-1);
     else navigate(tabPaths[fallback], { replace: true });
   };
   const setTab = (next: AppTab) => {
-    if (tab === 'tasks' && next === 'profile') {
+    if ((tab === 'tasks' || vaultSettings) && next === 'profile') {
       goBack('profile');
       return;
     }
     const current = location.pathname + location.search;
+    if (next === 'home') next = 'recipes';
+    // Repeated taps should never create a stack of copies of the same list.
+    if (current === tabPaths[next] && !history.state?.lifeManualOverlay) {
+      window.scrollTo(0, 0);
+      if (next === 'records') navigate(current, { replace: true, state: location.state });
+      return;
+    }
+    if (
+      (isDetail || inVault) &&
+      location.state?.returnTo === tabPaths[next] &&
+      !history.state?.lifeManualOverlay
+    ) {
+      navigate(-1);
+      return;
+    }
     rememberPageScroll(current);
     const secondary = next === 'records' || next === 'profile' || next === 'tasks';
     // A second tap on Search should refocus the field without adding a history entry.
-    if (secondary && next === tab) {
+    if (secondary && next === tab && !inVault) {
       if (next === 'records') navigate(tabPaths.records, { replace: true, state: location.state });
       return;
     }
@@ -198,8 +219,11 @@ export default function App() {
     });
   });
   useEffect(() => {
-    if (editor?.kind === 'note' || isDetail) notifications.hide('journal-saved');
-  }, [editor?.kind, isDetail]);
+    if (editor?.kind) notifications.hide('journal-saved');
+  }, [editor?.kind]);
+  useEffect(() => {
+    notifications.hide('journal-saved');
+  }, [location.key]);
   const { removeRecord, removeCookingRecord } = useDeleteActions(data, (next) => {
     if (location.state?.returnTo) navigate(-1);
     else
@@ -379,6 +403,10 @@ export default function App() {
   );
   const page = useRoutes([
     {
+      path: '/vault',
+      element: <VaultPage key={location.key} settings={vaultSettings} />,
+    },
+    {
       path: '/',
       element: <Navigate to="/records?type=recipe" replace />,
     },
@@ -429,7 +457,6 @@ export default function App() {
       element: (
         <TasksPage
           tasks={tasks}
-          onBack={() => setTab('profile')}
           relatedRecordLabels={relatedRecordLabels}
           onOpenRelated={(reference) =>
             openRecord(reference.kind === 'recipe' ? 'recipes' : 'documents', reference.id)
@@ -472,7 +499,15 @@ export default function App() {
           dueSoon={documents.some((item) => dueSoon(item.expiryDate, today))}
           backupOverdue={backupOverdue}
           onChange={setTab}
-          onBack={tab === 'profile' || tab === 'records' ? () => goBack('recipes') : undefined}
+          onBack={
+            inVault
+              ? () => goBack(vaultSettings ? 'profile' : 'documents')
+              : tab === 'tasks'
+                ? () => goBack('profile')
+                : tab === 'profile' || tab === 'records'
+                  ? () => goBack('recipes')
+                  : undefined
+          }
           detail={isDetail}
         />
         <div className="app-workspace">

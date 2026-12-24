@@ -10,7 +10,7 @@ import {
   Text,
   TextInput,
 } from '@mantine/core';
-import { ArrowLeft, Link2, Search } from 'lucide-react';
+import { Link2, Search } from 'lucide-react';
 import { useMemo } from 'react';
 import { compareTasksByDueDate, daysFromDate } from '../dueDates';
 import { repeatLabel } from '../recurrence';
@@ -20,12 +20,10 @@ import type { RelatedRecordRef, TaskItem } from '../types';
 const priorityColor = { 普通: 'gray', 重要: 'orange', 紧急: 'red' } as const;
 export function TasksPage({
   tasks,
-  onBack,
   relatedRecordLabels,
   onOpenRelated,
 }: {
   tasks: TaskItem[];
-  onBack: () => void;
   relatedRecordLabels: Record<string, string>;
   onOpenRelated: (reference: RelatedRecordRef) => void;
 }) {
@@ -53,14 +51,7 @@ export function TasksPage({
   );
   return (
     <Stack className="task-page" gap="md">
-      <PageHeading
-        title="历史待办"
-        action={
-          <Button variant="subtle" size="sm" leftSection={<ArrowLeft size={17} />} onClick={onBack}>
-            返回设置
-          </Button>
-        }
-      />
+      <PageHeading title="历史待办" />
       <div className="task-summary">
         <strong>未完成 {pendingCount} 件</strong>
         <span>已完成 {tasks.length - pendingCount} 件</span>
