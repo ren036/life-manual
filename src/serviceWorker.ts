@@ -16,6 +16,7 @@ interface Deployment {
   deployedAt: string;
   version?: string;
   commit?: string;
+  requestMs?: number;
 }
 type UpdatePhase =
   | 'idle'
@@ -27,12 +28,27 @@ type UpdatePhase =
   | 'ready'
   | 'applying'
   | 'failed';
-type Progress = { done: number; total: number; percent: number; reused: number; bytes: number };
+type Progress = {
+  done: number;
+  total: number;
+  percent: number;
+  reused: number;
+  bytes: number;
+  size: number;
+  speed: number;
+  active: string[];
+  updatedAt: number;
+};
 type UpdateStatus = {
   phase: UpdatePhase;
   website?: Deployment;
   error?: string;
   progress?: Progress;
+  fileRetries?: number;
+  retryFile?: string;
+  round?: number;
+  retryAt?: number;
+  shell?: boolean;
 };
 let status: UpdateStatus = { phase: 'idle' };
 const subscribers = new Set<() => void>();
@@ -51,22 +67,42 @@ function preparingUpdate() {
 function retryLater(error: string) {
   const delay = retryDelays[retries];
   if (!delay) {
-    report('failed', status.website, error);
+    report('failed', status.website, error, status.progress);
     return;
   }
   retries++;
-  report('retrying', status.website, error, status.progress);
+  report('retrying', status.website, error, status.progress, Date.now() + delay);
   retryTimer = window.setTimeout(() => {
     if (document.hidden || !navigator.onLine) return; // Resume on visibilitychange or online.
     void checkForUpdate().catch(() => undefined);
   }, delay);
 }
 
-function report(phase: UpdatePhase, website?: Deployment, error?: string, progress?: Progress) {
+function report(
+  phase: UpdatePhase,
+  website?: Deployment,
+  error?: string,
+  progress?: Progress,
+  retryAt?: number,
+) {
   window.clearTimeout(progressTimeout);
   window.clearTimeout(retryTimer);
+  const round = retries;
   if (phase === 'ready' || phase === 'current') retries = 0;
-  status = { phase, website, error, progress };
+  const continuing =
+    website?.deployedAt === status.website?.deployedAt &&
+    !['checking', 'current', 'available'].includes(phase);
+  status = {
+    phase,
+    website,
+    error,
+    progress,
+    retryAt,
+    round,
+    fileRetries: continuing ? status.fileRetries : 0,
+    retryFile: continuing ? status.retryFile : undefined,
+    shell: continuing && !progress && status.shell,
+  };
   if (preparingUpdate() || phase === 'applying') {
     progressTimeout = window.setTimeout(
       () => {
@@ -97,23 +133,63 @@ function handleProgress(event: MessageEvent) {
     return;
   if (data.reason && Object.hasOwn(updateErrors, data.reason)) {
     const error = updateErrors[data.reason as keyof typeof updateErrors];
-    if (data.reason === 'storage') report('failed', status.website, error);
+    if (data.reason === 'storage') report('failed', status.website, error, status.progress);
     else retryLater(error);
     return;
   }
-  const { done, total, bytes = 0, size = 0, reused = 0 } = data;
+  const { done, total, bytes = 0, size = 0, reused = 0, speed = 0, fileRetries = 0 } = data;
   const previous = status.progress;
+  const asset = (path: unknown): path is string =>
+    typeof path === 'string' && path.startsWith('/assets/');
+  // A retry or a filename change alone must not extend the idle timeout.
+  if (
+    Number.isSafeInteger(fileRetries) &&
+    fileRetries >= 0 &&
+    (fileRetries > (status.fileRetries ?? 0) || (data.shell && !previous && !status.shell))
+  ) {
+    status = {
+      ...status,
+      shell: !!data.shell && !previous,
+      fileRetries: Math.max(fileRetries, status.fileRetries ?? 0),
+      retryFile: asset(data.retryFile) ? data.retryFile : undefined,
+    };
+    subscribers.forEach((listener) => listener());
+  }
   if (
     Number.isInteger(done) &&
     Number.isInteger(total) &&
     total > 0 &&
     done <= total &&
     done >= 0 &&
-    (!previous || done > previous.done || (done === previous.done && bytes > previous.bytes))
+    Number.isSafeInteger(size) &&
+    size >= 0 &&
+    Number.isSafeInteger(bytes) &&
+    bytes >= 0 &&
+    (!size || bytes <= size) &&
+    Number.isInteger(reused) &&
+    reused >= 0 &&
+    reused <= done &&
+    (!previous ||
+      (total === previous.total &&
+        size === previous.size &&
+        done >= previous.done &&
+        bytes >= previous.bytes &&
+        (done > previous.done || bytes > previous.bytes)))
   ) {
     const fraction = size > 0 ? bytes / size : done / total;
     const percent = Math.min(100, Math.floor(fraction * 100));
-    report('downloading', status.website, undefined, { done, total, percent, reused, bytes });
+    const active = Array.isArray(data.active) ? data.active.filter(asset).slice(0, 6) : [];
+    report('downloading', status.website, undefined, {
+      done,
+      total,
+      percent,
+      reused,
+      bytes,
+      size,
+      active,
+      speed: Number.isFinite(speed) && speed > 0 ? speed : 0,
+      updatedAt: Date.now(),
+    });
   }
 }
 
@@ -148,7 +224,13 @@ function announceUpdate(worker: ServiceWorker, manual = false) {
     return;
   if (preparingUpdate() && status.website?.deployedAt !== build) return;
   waitingWorker = worker;
-  report('ready', status.website?.deployedAt === build ? status.website : { deployedAt: build });
+  const same = status.website?.deployedAt === build;
+  report(
+    'ready',
+    same ? status.website : { deployedAt: build },
+    undefined,
+    same && status.progress?.percent === 100 ? status.progress : undefined,
+  );
   updateListeners.forEach((listener) => listener(applyWaitingUpdate));
 }
 
@@ -180,6 +262,7 @@ function unregisterLegacyReminders(registration: ServiceWorkerRegistration) {
 
 async function latestDeploymentVersion(timeoutMs: number): Promise<Deployment> {
   const controller = new AbortController();
+  const started = Date.now();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`/version.json?t=${Date.now()}`, {
@@ -191,6 +274,7 @@ async function latestDeploymentVersion(timeoutMs: number): Promise<Deployment> {
     if (typeof value.deployedAt !== 'string' || !value.deployedAt) throw Error('缺少构建时间');
     return {
       deployedAt: value.deployedAt,
+      requestMs: Math.max(0, Date.now() - started),
       version: typeof value.version === 'string' ? value.version : undefined,
       commit: typeof value.commit === 'string' ? value.commit.slice(0, 7) : undefined,
     };

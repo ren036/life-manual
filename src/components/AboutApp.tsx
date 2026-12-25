@@ -1,7 +1,6 @@
 import { Button, Group, Paper, Progress, Stack, Text } from '@mantine/core';
 import { ChevronDown, History, RefreshCw } from 'lucide-react';
-import { useState, useSyncExternalStore } from 'react';
-import changelog from '../../CHANGELOG.md?raw';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   applyWaitingUpdate,
   checkForUpdate,
@@ -9,7 +8,7 @@ import {
   subscribeToUpdates,
 } from '../serviceWorker';
 
-const releases = changelog
+const releases = __APP_CHANGELOG__
   .split(/^## /m)
   .slice(1)
   .map((section) => {
@@ -28,10 +27,124 @@ const built = new Date(__DEPLOYED_AT__).toLocaleString('zh-CN', {
   hour12: false,
 });
 
+function bytes(value: number) {
+  if (value < 1024) return value + ' B';
+  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KB';
+  return (value / 1024 / 1024).toFixed(2) + ' MB';
+}
+
+function UpdateDetails({ status }: { status: ReturnType<typeof getUpdateStatus> }) {
+  const { phase, progress, fileRetries, round, retryFile, retryAt, website } = status;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (phase !== 'downloading' && phase !== 'retrying') return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [phase]);
+  const downloading = phase === 'downloading';
+  const waiting =
+    progress && downloading && progress.percent < 100
+      ? Math.floor((now - progress.updatedAt) / 1000)
+      : 0;
+  const active = downloading ? (progress?.active ?? []) : [];
+  const [first, ...others] = active.map((name) => name.slice('/assets/'.length));
+  const delay = retryAt && Math.max(0, Math.ceil((retryAt - now) / 1000));
+  const details = [
+    website?.requestMs != null && '版本请求 ' + website.requestMs + ' ms',
+    !!fileRetries && '资源重试 ' + fileRetries + ' 次',
+    !!round && (phase === 'retrying' ? '第 ' + round + ' 次自动重试' : '后台重试 ' + round + ' 次'),
+  ].filter(Boolean);
+  return (
+    <Stack gap={6} style={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
+      {phase === 'retrying' && (
+        <Text size="sm">
+          {navigator.onLine
+            ? delay
+              ? `将在 ${delay} 秒后自动重试。`
+              : '正在等待重试。'
+            : '当前离线，联网后自动重试。'}
+        </Text>
+      )}
+      {progress && (
+        <>
+          {phase !== 'ready' && (
+            <>
+              <Group justify="space-between" gap={4}>
+                <Text size="sm" fw={600}>
+                  {!downloading ? '下载暂停' : progress.percent === 100 ? '正在校验' : '正在下载'}
+                </Text>
+                {downloading && progress.percent < 100 && progress.size > 0 && (
+                  <Text size="sm">{bytes(waiting >= 3 ? 0 : progress.speed)}/s</Text>
+                )}
+                <Text size="sm" fw={700}>
+                  {progress.percent}%
+                </Text>
+              </Group>
+              <Progress
+                value={progress.percent}
+                aria-label="更新下载进度"
+                radius="xl"
+                m={0}
+                h={6}
+              />
+            </>
+          )}
+          {progress.size > 0 && (
+            <Text size="sm">
+              已下载 {bytes(progress.bytes)}
+              {progress.bytes < progress.size && `，剩余 ${bytes(progress.size - progress.bytes)}`}
+            </Text>
+          )}
+          {first &&
+            (others.length ? (
+              <details>
+                <summary style={{ cursor: 'pointer', fontSize: 14 }}>
+                  {first} 等 {active.length} 个文件
+                </summary>
+                {others.map((name) => (
+                  <Text size="xs" c="dimmed" key={name}>
+                    {name}
+                  </Text>
+                ))}
+              </details>
+            ) : (
+              <Text size="sm">{first}</Text>
+            ))}
+          {waiting >= 3 && (
+            <Text size="xs" c="dimmed">
+              已有 {waiting} 秒未收到新数据
+            </Text>
+          )}
+          <Text size="xs" c="dimmed">
+            已准备 {progress.done} / {progress.total} 个文件
+            {progress.reused > 0 && `，其中 ${progress.reused} 个已复用`}
+          </Text>
+          {progress.size > 0 && (
+            <Text size="xs" c="dimmed">
+              大小和速度按解压后的资源计算
+            </Text>
+          )}
+        </>
+      )}
+      {retryFile && !active.includes(retryFile) && !['ready', 'applying'].includes(phase) && (
+        <Text size="xs" c="dimmed">
+          最近重试 {retryFile.slice('/assets/'.length)}
+        </Text>
+      )}
+      {!!details.length && (
+        <Text size="xs" c="dimmed">
+          {details.join(' · ')}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
 export function AboutApp() {
   const [open, setOpen] = useState(false);
   const status = useSyncExternalStore(subscribeToUpdates, getUpdateStatus);
-  const { phase, website, progress } = status;
+  const { phase, website } = status;
   const preparing = phase === 'available' || phase === 'downloading';
   const [notice, setNotice] = useState<{ message: string; snapshot: typeof status }>();
   const message = (text: string) => setNotice({ message: text, snapshot: getUpdateStatus() });
@@ -88,9 +201,11 @@ export function AboutApp() {
             ) : phase === 'current' ? (
               <Text size="sm">已是最新版本。</Text>
             ) : phase === 'available' ? (
-              <Text size="sm">发现新版，正在准备后台下载…</Text>
+              <Text size="sm">
+                {status.shell ? '正在获取首页和资源清单…' : '发现新版，正在准备后台下载…'}
+              </Text>
             ) : phase === 'retrying' ? (
-              <Text size="sm">网络较慢或更新暂不可用，稍后会自动重试。</Text>
+              <Text size="sm">{status.error?.split('，')[0] || '更新暂不可用'}</Text>
             ) : phase === 'failed' ? (
               <Text size="sm" c="red">
                 {status.error}
@@ -100,34 +215,10 @@ export function AboutApp() {
             ) : phase === 'applying' ? (
               <Text size="sm">正在切换到新版…</Text>
             ) : null}
-            {progress && (
-              <>
-                <Group justify="space-between" wrap="nowrap">
-                  <Text size="sm" fw={600}>
-                    {phase === 'retrying'
-                      ? '下载暂停'
-                      : progress.percent === 100
-                        ? '正在校验'
-                        : '正在下载'}
-                  </Text>
-                  <Text size="sm" fw={700} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {progress.percent}%
-                  </Text>
-                </Group>
-                <Progress
-                  value={progress.percent}
-                  aria-label="更新下载进度"
-                  radius="xl"
-                  m={0}
-                  h={6}
-                />
-                <Text size="xs" c="dimmed">
-                  已准备 {progress.done} / {progress.total} 个文件
-                  {progress.reused > 0 && `，其中 ${progress.reused} 个已复用`}
-                </Text>
-              </>
-            )}
           </Stack>
+          {phase !== 'checking' && (website || phase === 'retrying' || phase === 'failed') && (
+            <UpdateDetails status={status} />
+          )}
           {(phase === 'ready' || phase === 'applying') && (
             <Button fullWidth onClick={applyWaitingUpdate} loading={phase === 'applying'}>
               刷新更新

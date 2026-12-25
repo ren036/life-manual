@@ -379,3 +379,54 @@ test('自动重试允许慢网多等十秒，检查按钮保持可用，恢复�
   assert.equal(result.checks, checks + 1);
   assert.equal(api.getUpdateStatus().phase, 'current');
 });
+
+test('版本请求耗时与资源进度分开计量，重复和乱序消息不会延长重试等待', async () => {
+  const { result, service, api, tick } = simulate();
+  await settle();
+  result.deployedAt = 'new';
+  const request = api.checkForUpdate(true);
+  tick(320);
+  await request;
+  await settle();
+  const status = api.getUpdateStatus;
+  assert.equal(status().website.requestMs, 320);
+  const progress = (values) =>
+    fire(service, 'message', {
+      data: { type: 'UPDATE_PROGRESS', version: 'new', ...values },
+    });
+  progress({ shell: true, fileRetries: 1 });
+  assert.equal(status().shell, true);
+  const sample = {
+    done: 2,
+    total: 5,
+    reused: 2,
+    bytes: 300,
+    size: 900,
+    active: ['/assets/a.js', '/assets/b.js'],
+    speed: 150,
+  };
+  progress(sample);
+  assert.equal(status().progress.speed, 150);
+  assert.equal(status().progress.size - status().progress.bytes, 600);
+  assert.equal(status().progress.active.join(','), '/assets/a.js,/assets/b.js');
+  assert.equal(status().progress.percent, 33);
+  tick(45000);
+  progress({ ...sample, done: 3, bytes: 40 });
+  progress({ ...sample, fileRetries: 2, retryFile: '/assets/a.js' });
+  assert.equal(status().progress.bytes, 300);
+  assert.equal(status().fileRetries, 2);
+  assert.equal(status().retryFile, '/assets/a.js');
+  tick(15000);
+  assert.equal(status().phase, 'retrying');
+  assert.equal(status().round, 1);
+  assert.equal(status().retryAt, 20000 + 320 + 60000 + 5000);
+  tick(5000);
+  await settle();
+  assert.equal(status().phase, 'available');
+  assert.equal(status().progress, undefined);
+  assert.equal(status().round, 1);
+  assert.equal(status().fileRetries, 0);
+  progress({ done: 5, total: 5, bytes: 0, size: 0, reused: 5 });
+  assert.equal(status().progress.percent, 100);
+  assert.equal(status().progress.speed, 0);
+});

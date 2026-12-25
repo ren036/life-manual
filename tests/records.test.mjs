@@ -1513,6 +1513,8 @@ function offlineInstall({
   stalled = 0,
   reuse = false,
   stalePage = false,
+  staleBuild = false,
+  fingerprints,
   sizes,
 } = {}) {
   const events = {};
@@ -1522,15 +1524,24 @@ function offlineInstall({
   let attempts = 0;
   const self = {
     location: { href: 'https://localhost/service-worker.js?v=current' },
-    clients: { matchAll: async () => [{ postMessage: (data) => messages.push(data) }] },
+    clients: {
+      matchAll: async () => [{ postMessage: (data) => messages.push(data) }],
+      claim: async () => {},
+    },
     registration: reuse
       ? { active: { scriptURL: 'https://localhost/service-worker.js?v=old' } }
       : {},
     addEventListener: (name, cb) => (events[name] = cb),
   };
   const caches = {
+    keys: async () => [...stores.keys()],
+    delete: async (name) => stores.delete(name),
     match: async (path, options) => {
       assert.equal(options.cacheName, 'life-manual-old');
+      if (fingerprints?.[path])
+        return new Response('image', { headers: { 'content-type': 'image/webp' } });
+      if (path === '/assets/pdf.js')
+        return new Response('pdf()', { headers: { 'content-type': 'application/javascript' } });
       if (path === '/assets/styles.css')
         return new Response('cached', { headers: { 'content-type': 'text/css' } });
     },
@@ -1556,6 +1567,8 @@ function offlineInstall({
     if (path === '/offline-assets.json')
       return Response.json({
         version,
+        versionedShell: staleBuild,
+        fingerprints,
         entry: '/assets/main.js',
         sizes,
         reader: ['/assets/pdf.js'],
@@ -1589,6 +1602,7 @@ function offlineInstall({
     URL,
     Response,
     self,
+    crypto: globalThis.crypto,
     caches,
     fetch,
     AbortController,
@@ -1602,7 +1616,12 @@ function offlineInstall({
     events.message({ data: { type: 'CACHE_EXTRAS' }, waitUntil: (promise) => (task = promise) });
     return task;
   };
-  return { pending, stores, attempts: () => attempts, requests, messages, extras };
+  const activate = () => {
+    let task;
+    events.activate({ waitUntil: (promise) => (task = promise) });
+    return task;
+  };
+  return { pending, stores, attempts: () => attempts, requests, messages, extras, activate };
 }
 
 test('主程序暂时下载失败会重试，安装不预下载任何实拍', async () => {
@@ -1647,10 +1666,13 @@ test('单个请求卡住后中止并重试，核心资源齐全才报告完成',
   await install.pending;
   assert.equal(install.attempts(), 2);
   assert.deepEqual(
-    install.messages.map(({ done }) => done),
+    install.messages.filter((m) => !m.shell && !m.retryFile).map(({ done }) => done),
     [0, 1, 2, 3, 4],
   );
   assert.equal(install.messages.at(-1).total, 4);
+  assert.equal(install.messages.at(-1).fileRetries, 1);
+  assert.equal(install.messages.find((m) => m.retryFile)?.retryFile, '/assets/main.js');
+  assert.equal(install.messages.at(-1).active.length, 0);
 });
 
 test('按待下载的字节数计算进度，排除已复用的缓存，重试不重复计数', async () => {
@@ -1665,9 +1687,13 @@ test('按待下载的字节数计算进度，排除已复用的缓存，重试�
     },
   });
   await install.pending;
-  assert.equal(install.messages[0].reused, 1);
-  assert.equal(install.messages[0].size, 23);
-  assert.equal(install.messages[0].bytes, 0);
+  const start = install.messages.find((m) => m.total);
+  assert.equal(start.reused, 1);
+  assert.equal(start.size, 23);
+  assert.equal(start.bytes, 0);
+  assert.ok(
+    start.active.includes('/assets/main.js') && !start.active.includes('/assets/styles.css'),
+  );
   assert.equal(install.messages.at(-1).bytes, 23);
   assert.equal(install.messages.at(-1).done, 4);
   assert.equal(install.attempts(), 2);
@@ -1691,6 +1717,31 @@ test('不同发布版本的离线清单与页面不可混用', async () => {
   const install = offlineInstall({ version: 'future' });
   await assert.rejects(install.pending, /版本不匹配/);
   assert.equal(install.attempts(), 0);
+});
+
+test('即使入口脚本同名，也不能将上一版首页和新版清单混用', async () => {
+  const install = offlineInstall({ staleBuild: true });
+  await assert.rejects(install.pending, /版本不匹配/);
+  assert.equal(install.messages.filter((m) => m.shell).at(-1).fileRetries, 2);
+  assert.equal(install.attempts(), 0);
+});
+
+test('激活时按实际内容复用插画和带指纹的 PDF 组件，已改动的资源仍重新获取', async () => {
+  const install = offlineInstall({
+    reuse: true,
+    fingerprints: {
+      '/studio/recipe.webp': createHash('sha256').update('image').digest('hex'),
+      '/icons/cat.png': createHash('sha256').update('changed').digest('hex'),
+    },
+  });
+  await install.pending;
+  await install.activate();
+  await install.extras();
+  const cache = install.stores.get('life-manual-current');
+  assert.ok(cache.has('/studio/recipe.webp') && cache.has('/assets/pdf.js'));
+  assert.ok(!install.requests.includes('/studio/recipe.webp'));
+  assert.ok(!install.requests.includes('/assets/pdf.js'));
+  assert.ok(install.requests.includes('/icons/cat.png'));
 });
 
 test('主屏幕首次备份提前到第七天，此后仍为三十天', () => {

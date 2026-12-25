@@ -258,6 +258,7 @@ export default function App() {
     return onAppUpdateAvailable((applyUpdate) => {
       notifications.show({
         id: 'app-update-available',
+        position: 'top-center',
         message: (
           <Group justify="space-between" wrap="nowrap">
             <Text size="sm">更新就绪，点击刷新</Text>

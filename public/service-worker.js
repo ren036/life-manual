@@ -96,22 +96,39 @@ async function reuseAssets(cache, paths) {
   );
 }
 
-function trackDownload(queue, total, sizes) {
+const parallel = 6;
+function trackDownload(queue, total, { sizes, fileRetries = 0 }) {
   const reused = total - queue.length;
   let done = reused;
   const size = queue.every((path) => sizes?.[path] > 0)
     ? queue.reduce((sum, path) => sum + sizes[path], 0)
     : 0;
   const received = new Map();
+  const remaining = new Set(queue);
+  const samples = [{ at: Date.now(), bytes: 0 }];
   let bytes = 0;
   let pending;
-  function send() {
+  function send(retryFile) {
     clearTimeout(pending);
     pending = undefined;
-    void notify({ done, total, reused, bytes, size }).catch(() => {});
+    const at = Date.now();
+    while (samples.length > 1 && samples[1].at <= at - 2000) samples.shift();
+    const elapsed = at - samples[0].at;
+    const speed = elapsed > 0 ? Math.round(((bytes - samples[0].bytes) * 1000) / elapsed) : 0;
+    samples.push({ at, bytes });
+    // Workers consume the queue in order. The first remaining paths are in flight.
+    const active = [...remaining].slice(0, parallel);
+    void notify({ done, total, reused, bytes, size, speed, active, fileRetries, retryFile }).catch(
+      () => {},
+    );
   }
   send();
-  return (path, count, complete = false) => {
+  return (path, count, complete = false, retrying = false) => {
+    if (retrying) {
+      fileRetries++;
+      send(path);
+      return;
+    }
     // Retrying a file may repeat the same prefix. Count it only once.
     const previous = received.get(path) ?? 0;
     const next = size ? Math.min(sizes[path], count) : 0;
@@ -120,6 +137,7 @@ function trackDownload(queue, total, sizes) {
       received.set(path, next);
     }
     if (complete) {
+      remaining.delete(path);
       done++;
       send();
     } else if (next > previous) {
@@ -139,11 +157,12 @@ async function fill(cache, paths, required = false, entry, install) {
     for (const request of await cache.keys()) present.add(new URL(request.url).pathname);
   }
   const queue = paths.filter((path) => !present.has(path));
-  const progress = install && trackDownload(queue, paths.length, install.sizes);
+  const progress = install && trackDownload(queue, paths.length, install);
   async function worker() {
     while (queue.length) {
       const path = queue.shift();
-      async function save() {
+      async function save(attempt) {
+        if (attempt) progress?.(path, 0, false, true);
         await download(
           path,
           async (response) => {
@@ -160,7 +179,39 @@ async function fill(cache, paths, required = false, entry, install) {
       } else await save().catch(() => {}); // Optional resources can be completed from Settings.
     }
   }
-  await Promise.all(Array.from({ length: 6 }, worker));
+  await Promise.all(Array.from({ length: parallel }, worker));
+}
+
+// Copy only unchanged local extras before the previous cache is removed.
+// Neither a cache miss nor a failed optional copy may block an upgrade.
+async function preserveExtras() {
+  const cache = await caches.open(CACHE_NAME);
+  const index = await cache.match(INDEX);
+  if (!index) return;
+  const { previousCache, fingerprints, reader } = await index.json();
+  if (!previousCache || previousCache === CACHE_NAME || !fingerprints) return;
+  const queue = [...Object.keys(fingerprints), ...reader];
+  async function copy() {
+    while (queue.length) {
+      const path = queue.shift();
+      try {
+        const cached = await caches.match(path, { cacheName: previousCache, ignoreVary: true });
+        if (!cached) continue;
+        validate(path, cached);
+        if (fingerprints[path]) {
+          const hash = await crypto.subtle.digest('SHA-256', await cached.clone().arrayBuffer());
+          const hex = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join(
+            '',
+          );
+          if (hex !== fingerprints[path]) continue;
+        } else if (!path.startsWith('/assets/')) continue;
+        await cache.put(path, cached);
+      } catch {
+        // cacheExtras will request missing files after launch.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 3 }, copy));
 }
 async function cacheExtras() {
   const cache = await caches.open(CACHE_NAME);
@@ -196,7 +247,8 @@ async function cacheExtras() {
 async function cacheAppShell() {
   const cache = await caches.open(CACHE_NAME);
   // A CDN may briefly serve HTML and a manifest from different deployments.
-  const { manifest, response, assets } = await retry(async (attempt) => {
+  const { manifest, response, assets, fileRetries } = await retry(async (attempt) => {
+    void notify({ shell: true, fileRetries: attempt }).catch(() => {});
     const [manifest, page] = await Promise.all([
       download(INDEX, (res) => res.json(), { fresh: attempt > 0 }),
       download('/', async (res) => ({ response: res, html: await res.clone().text() }), {
@@ -206,16 +258,23 @@ async function cacheAppShell() {
     const assets = [...page.html.matchAll(/(?:src|href)="(\/assets\/[^"#]+)"/g)].map(
       (match) => match[1],
     );
-    if (manifest.version !== BUILD_VERSION || !assets.includes(manifest.entry))
+    if (
+      manifest.version !== BUILD_VERSION ||
+      !assets.includes(manifest.entry) ||
+      (manifest.versionedShell && !page.html.includes(`data-build="${BUILD_VERSION}"`))
+    )
       throw Error('版本不匹配');
-    return { manifest, response: page.response, assets };
+    return { manifest, response: page.response, assets, fileRetries: attempt };
   });
   const core = ['/', ...new Set([...assets, ...(manifest.deferred ?? [])])];
-  await fill(cache, core.slice(1), true, manifest.entry, manifest);
+  await fill(cache, core.slice(1), true, manifest.entry, { ...manifest, fileRetries });
+  const active = self.registration?.active;
+  const previous = active && new URL(active.scriptURL).searchParams.get('v');
+  const previousCache = previous ? 'life-manual-' + previous : undefined;
   await cache.put('/', response);
   await cache.put(
     INDEX,
-    new Response(JSON.stringify({ ...manifest, core }), {
+    new Response(JSON.stringify({ ...manifest, core, previousCache }), {
       headers: { 'Content-Type': 'application/json' },
     }),
   );
@@ -269,8 +328,9 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
+    preserveExtras()
+      .catch(() => {})
+      .then(() => caches.keys())
       .then((keys) =>
         Promise.all(
           keys

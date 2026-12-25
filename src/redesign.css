@@ -1170,7 +1170,13 @@ button:active:not(:disabled) {
   cursor: pointer;
 }
 
+.mantine-Notifications-root[data-position='top-center'] {
+  top: calc(88px + env(safe-area-inset-top));
+}
 @media (max-width: 899px) {
+  .mantine-Notifications-root[data-position='top-center'] {
+    top: calc(68px + env(safe-area-inset-top));
+  }
   .mantine-Notifications-root[data-position='bottom-center'] {
     bottom: calc(80px + env(safe-area-inset-bottom));
   }

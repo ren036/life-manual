@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { defineConfig } from 'vite';
@@ -23,6 +24,28 @@ export default defineConfig({
     react(),
     {
       name: 'emit-deployment-version',
+      // Keep deployment-specific values in the versioned shell, out of the hashed JS graph.
+      transformIndexHtml() {
+        const values = {
+          __APP_VERSION__: packageJson.version,
+          __BUILD_COMMIT__: commit,
+          __DEPLOYED_AT__: deployedAt,
+          __APP_CHANGELOG__: readFileSync('CHANGELOG.md', 'utf8'),
+        };
+        return [
+          {
+            tag: 'script',
+            injectTo: 'head',
+            attrs: { 'data-build': deployedAt },
+            children: Object.entries(values)
+              .map(
+                ([key, value]) =>
+                  `const ${key}=${JSON.stringify(value).replaceAll('<', '\\u003c')};`,
+              )
+              .join('\n'),
+          },
+        ];
+      },
       // Measure files after Vite has rewritten preload links and finalized CSS.
       generateBundle: {
         order: 'post',
@@ -97,11 +120,22 @@ export default defineConfig({
           );
           if (!entry || !reader.length || !ocr.some((path) => path.startsWith('/assets/')))
             throw Error('缺少离线资源入口');
+          const icons = readdirSync('public/icons')
+            .filter((name) => name.endsWith('.png'))
+            .map((name) => '/icons/' + name);
+          const extras = [
+            ...icons,
+            '/manifest.webmanifest',
+            ...readdirSync('public/studio')
+              .filter((name) => name.endsWith('.webp'))
+              .map((name) => '/studio/' + name),
+          ];
           this.emitFile({
             type: 'asset',
             fileName: 'offline-assets.json',
             source: JSON.stringify({
               version: deployedAt,
+              versionedShell: true,
               entry: '/' + entry.fileName,
               // Fetch exposes decoded chunks, so compare with the uncompressed build sizes.
               sizes: Object.fromEntries(
@@ -112,9 +146,15 @@ export default defineConfig({
                     Buffer.byteLength(file.type === 'chunk' ? file.code : file.source),
                   ]),
               ),
-              icons: readdirSync('public/icons')
-                .filter((name) => name.endsWith('.png'))
-                .map((name) => '/icons/' + name),
+              icons,
+              fingerprints: Object.fromEntries(
+                extras.map((path) => [
+                  path,
+                  createHash('sha256')
+                    .update(readFileSync('public' + path))
+                    .digest('hex'),
+                ]),
+              ),
               deferred: [...deferred],
               reader,
               pdf: [...reader, ...pdfFiles],
@@ -130,16 +170,13 @@ export default defineConfig({
       },
     },
   ],
-  define: {
-    __APP_VERSION__: JSON.stringify(packageJson.version),
-    __BUILD_COMMIT__: JSON.stringify(commit),
-    __DEPLOYED_AT__: JSON.stringify(deployedAt),
-  },
   build: {
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (id.endsWith('Collection.json')) return 'photo-index';
+          // Keep the database and backup codecs reusable across UI-only releases.
+          if (id.includes('/src/storage/')) return 'storage';
           if (id.includes('node_modules/@mantine')) return 'mantine';
           if (id.includes('node_modules/react') || id.includes('node_modules/scheduler'))
             return 'react-vendor';
