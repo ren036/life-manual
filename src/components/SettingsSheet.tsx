@@ -214,7 +214,7 @@ export function SettingsSheet({
         </Text>
       )}
       <Text className="settings-hint" c="dimmed" size="xs" mt="xs" mb="sm">
-        全量备份包含加密的密码本，以及记录、附件、草稿、清单、收藏、历史和偏好设置。内置图库和缓存不导出。密码本以外的数据未加密，请妥善保管文件。
+        全量备份包含加密的密码本，以及记录、网址收藏、附件、草稿、清单、拍照收藏、历史和偏好设置。内置图库和缓存不导出。密码本以外的数据未加密，请妥善保管文件。
       </Text>
       <h2 className="profile-section-title">设备与存储</h2>
       <Paper withBorder radius="lg">
@@ -282,7 +282,7 @@ export function SettingsSheet({
         <Action
           icon={<Trash2 size={18} />}
           title="清空手册数据"
-          description="删除记录、附件和回收站内容，保留独立密码本"
+          description="删除记录、网址收藏、附件和回收站内容，保留独立密码本"
           color="red"
           disabled={!!activity}
           onClick={onClearData}

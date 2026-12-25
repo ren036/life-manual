@@ -23,7 +23,7 @@ export function ProfilePage({ dark, onToggleTheme, settings }: Props) {
       <Link className="vault-link" to="/vault?settings" state={{ returnTo: '/profile' }}>
         <LockKeyhole size={18} />
         <strong>密码本</strong>
-        <span>主密码与单独备份</span>
+        <span>解锁方式与备份</span>
         <ChevronRight size={16} />
       </Link>
       <SettingsSheet {...settings} open embedded onClose={() => {}} />

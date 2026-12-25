@@ -1,6 +1,7 @@
 import { validWarranty } from '../documentCabinet';
 import { announceChange } from './changes';
 import { readVault, writeVault } from './vault';
+import { newBookmarks, parseBookmarks, type Bookmark } from '../bookmarks';
 import { isVaultBackup } from '../vault';
 import {
   SHOPPING_LIST_KEY,
@@ -52,6 +53,7 @@ const DOCUMENTS_STORE = 'documents';
 const TASKS_STORE = 'tasks';
 const NOTES_STORE = 'notes';
 const SETTINGS_STORE = 'settings';
+const BOOKMARKS_KEY = 'bookmarks-v1';
 const CURRENT_BACKUP_VERSION = 5;
 const IMPORT_EPOCH = 'import-epoch';
 const DRAFT_EPOCH = 'draft-epoch';
@@ -253,11 +255,11 @@ function toDocument(record: LegacyRecord): DocumentItem {
 }
 
 export async function loadAppData(): Promise<
-  AppData & { trashItems: TrashEntry[]; epoch: string | null }
+  AppData & { trashItems: TrashEntry[]; epoch: string | null; bookmarks: Bookmark[] }
 > {
   const database = await openDatabase();
   const snapshot = database.transaction([...groups, SETTINGS_STORE]);
-  let [recipes, documents, tasks, notes, initialized, epoch] = await Promise.all([
+  let [recipes, documents, tasks, notes, initialized, epoch, bookmarks] = await Promise.all([
     requestResult(snapshot.objectStore(RECIPES_STORE).getAll()) as Promise<Recipe[]>,
     requestResult(snapshot.objectStore(DOCUMENTS_STORE).getAll()) as Promise<DocumentItem[]>,
     requestResult(snapshot.objectStore(TASKS_STORE).getAll()) as Promise<TaskItem[]>,
@@ -266,6 +268,7 @@ export async function loadAppData(): Promise<
       boolean | undefined
     >,
     requestResult<string | undefined>(snapshot.objectStore(SETTINGS_STORE).get(DRAFT_EPOCH)),
+    requestResult<Bookmark[] | undefined>(snapshot.objectStore(SETTINGS_STORE).get(BOOKMARKS_KEY)),
   ]);
   if (!initialized && !recipes.length && !documents.length) {
     const legacy = (await requestResult(
@@ -296,12 +299,45 @@ export async function loadAppData(): Promise<
     items.sort((a, b) => b.createdAt - a.createdAt);
   return {
     epoch: epoch ?? null,
+    bookmarks: bookmarks ?? [],
     trashItems: trash,
     recipes: newest(recipes.filter((item) => item.deletedAt === undefined)),
     documents: newest(documents.filter((item) => item.deletedAt === undefined)),
     tasks: newest(tasks.filter((item) => item.deletedAt === undefined)),
     notes: newest(notes.filter((item) => item.deletedAt === undefined)),
   };
+}
+
+// Keep unrelated edits from another tab and reject stale edits to the same link.
+export async function writeBookmark(
+  previous: Bookmark | undefined,
+  next: Bookmark | undefined,
+  epoch: string | null,
+) {
+  const database = await openDatabase();
+  const tx = database.transaction(SETTINGS_STORE, 'readwrite');
+  database.close();
+  const settings = tx.objectStore(SETTINGS_STORE);
+  const [stored] = await Promise.all([
+    requestResult<Bookmark[] | undefined>(settings.get(BOOKMARKS_KEY)),
+    checkEpoch(tx, epoch),
+  ]);
+  const items = stored ?? [];
+  const id = previous?.id ?? next?.id;
+  checkCurrent(
+    items.find((item) => item.id === id),
+    previous,
+  );
+  const others = items.filter((item) => item.id !== id);
+  if (next) {
+    const [entry] = parseBookmarks([next]);
+    if (others.some((item) => item.url === entry.url))
+      throw new Error('这个网址已收藏，请直接编辑已有收藏。');
+    others.unshift(entry);
+  }
+  settings.put(others, BOOKMARKS_KEY);
+  await complete(tx);
+  announceChange('records');
 }
 
 function checkFiles(ids: string[], previous: string[], files: PendingAttachment[]) {
@@ -582,6 +618,7 @@ export async function clearAllData(): Promise<void> {
   const transaction = database.transaction([...stores, SETTINGS_STORE], 'readwrite');
   stores.forEach((store) => transaction.objectStore(store).clear());
   transaction.objectStore(SETTINGS_STORE).delete(editorRange());
+  transaction.objectStore(SETTINGS_STORE).delete(BOOKMARKS_KEY);
   transaction.objectStore(SETTINGS_STORE).put(crypto.randomUUID(), IMPORT_EPOCH);
   transaction.objectStore(SETTINGS_STORE).put(crypto.randomUUID(), DRAFT_EPOCH);
   transaction.objectStore(SETTINGS_STORE).delete('pre-import-backup');
@@ -995,11 +1032,12 @@ export async function storageUsage() {
 async function readEditors(tx: IDBTransaction): Promise<EditorData> {
   const store = tx.objectStore(SETTINGS_STORE);
   const range = editorRange();
-  const [keys, values] = await Promise.all([
+  const [keys, values, bookmarks] = await Promise.all([
     requestResult(store.getAllKeys(range)),
     requestResult(store.getAll(range)),
+    requestResult<Bookmark[] | undefined>(store.get(BOOKMARKS_KEY)),
   ]);
-  const result: EditorData = { drafts: [], shopping: null };
+  const result: EditorData = { drafts: [], shopping: null, bookmarks: bookmarks ?? [] };
   keys.forEach((raw, i) => {
     const key = String(raw).slice(EDITOR_DRAFT_PREFIX.length);
     if (key === SHOPPING_LIST_KEY) result.shopping = values[i];
@@ -1179,6 +1217,16 @@ export async function importBackup(
     }
     for (const { key, ...draft } of drafts)
       settings.put({ ...draft, token: crypto.randomUUID() }, EDITOR_DRAFT_PREFIX + key);
+    // Legacy backups omit this field, so even replace must preserve local bookmarks.
+    if (extra?.bookmarks) {
+      const localBookmarks = local.bookmarks ?? [];
+      settings.put(
+        replace
+          ? extra.bookmarks
+          : [...localBookmarks, ...newBookmarks(localBookmarks, extra.bookmarks)],
+        BOOKMARKS_KEY,
+      );
+    }
     if (shopping)
       settings.put(
         { ...shopping, token: crypto.randomUUID() },

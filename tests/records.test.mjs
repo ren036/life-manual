@@ -14,8 +14,38 @@ after(() => vite.close());
 const { folderFor, inCabinet, cleanWarranty, validWarranty, warrantyEnd, copyableFields } =
   await vite.ssrLoadModule('/src/documentCabinet.ts');
 const { makePdf } = await vite.ssrLoadModule('/src/scanPdf.ts');
-const { createVault, sealVault, unlockVault, generatePassword, VaultError, readVaultBackup } =
-  await vite.ssrLoadModule('/src/vault.ts');
+const {
+  createVault,
+  sealVault,
+  unlockVault,
+  resumeVault,
+  generatePassword,
+  VaultError,
+  readVaultBackup,
+} = await vite.ssrLoadModule('/src/vault.ts');
+
+test('密码本凭本机密钥读取最新内容，密钥不能用于新密码本或损坏的文件', async () => {
+  const vault = await createVault('0234');
+  const key = structuredClone(vault.key);
+  assert.equal(key.extractable, false);
+  const entries = [
+    {
+      id: '1',
+      category: '网站与应用',
+      name: '测试',
+      account: 'demo',
+      password: 'example',
+      url: 'example.org',
+      notes: '',
+    },
+  ];
+  const edited = await sealVault({ ...vault, entries });
+  assert.deepEqual((await resumeVault(edited, key)).entries, entries);
+  assert.deepEqual((await unlockVault(edited, '0234')).entries, entries);
+  const replaced = await sealVault(await createVault('0234', entries));
+  assert.equal(await resumeVault(replaced, key), undefined);
+  assert.equal(await resumeVault('invalid', key), undefined);
+});
 
 test('密码本加密全部字段，重复保存更换随机数，错误主密码或损坏文件无法打开', async () => {
   const master = '测试专用密码-123456789';
@@ -171,6 +201,185 @@ const oldBackup = {
   tasks: [],
   attachments: [],
 };
+
+const {
+  bookmarkIcon,
+  normalizeBookmarkUrl,
+  filterBookmarks,
+  newBookmarks,
+  matchesBookmarkHost,
+  bookmarkMatch,
+  setBookmarkMatch,
+  bookmarkCategories,
+} = await vite.ssrLoadModule('/src/bookmarks.ts');
+
+test('手动关联与解除仅作用于当前收藏及其主机，不改动其他账号信息', () => {
+  assert.equal(bookmarkCategories.includes('常用'), false);
+  const first = { id: 'first', url: 'https://example.org/reports' };
+  const second = { id: 'second', url: 'https://example.org/home' };
+  const third = { id: 'third', url: 'https://other.test/' };
+  const entry = { url: 'example.org/login', account: 'demo', password: 'private' };
+  const hidden = setBookmarkMatch(first, entry, false);
+  assert.equal(bookmarkMatch(first, entry), '自动匹配');
+  assert.equal(bookmarkMatch(first, hidden), null);
+  assert.equal(bookmarkMatch(second, hidden), '自动匹配');
+  const linked = setBookmarkMatch(third, hidden, true);
+  assert.equal(bookmarkMatch(third, linked), '手动关联');
+  assert.equal(bookmarkMatch({ ...third, url: 'https://different.test' }, linked), null);
+  assert.equal(bookmarkMatch(first, linked), null);
+  assert.equal(bookmarkMatch(first, setBookmarkMatch(first, linked, true)), '手动关联');
+  assert.equal(bookmarkMatch(third, setBookmarkMatch(third, linked, false)), null);
+  assert.equal(linked.url, entry.url);
+  assert.equal(linked.account, entry.account);
+  assert.equal(linked.password, entry.password);
+});
+
+test('关联与排除随密码本密文恢复，拒绝无效关联', async () => {
+  const bookmark = { id: 'private-link-id', url: 'https://shop.example.org' };
+  const entry = {
+    id: 'a',
+    name: '测试',
+    category: '网站与应用',
+    account: 'demo',
+    password: 'secret',
+    url: 'accounts.example.org',
+    notes: '',
+  };
+  const vault = await createVault('1234', [setBookmarkMatch(bookmark, entry, true)]);
+  const saved = await sealVault(vault);
+  assert.ok(!saved.includes(bookmark.id));
+  assert.ok(!saved.includes('shop.example.org'));
+  const restored = await unlockVault(saved, '1234');
+  assert.equal(bookmarkMatch(bookmark, restored.entries[0]), '手动关联');
+  const invalid = await sealVault({
+    ...vault,
+    entries: [
+      { ...entry, bookmarkLinks: [{ id: bookmark.id, host: 'shop.example.org', linked: 'false' }] },
+    ],
+  });
+  assert.equal(await resumeVault(invalid, vault.key), undefined);
+});
+
+test('网址收藏按完整主机名和端口匹配密码本，忽略路径、参数、大小写和默认端口', () => {
+  const matches = (url) => matchesBookmarkHost('example.org', url);
+  for (const url of [
+    ' Example.Org ',
+    'https://EXAMPLE.org:443/login?next=/home',
+    'http://example.org/#top',
+  ]) {
+    assert.ok(matches(url), url);
+  }
+  for (const url of [
+    '',
+    '无网址',
+    'example.org.other.test',
+    'notexample.org',
+    'login.example.org',
+    'example.org:8443',
+    'https://other.test/?redirect=example.org',
+    'https://example.org@other.test/',
+    'https://user:password@example.org/',
+    'javascript:example.org',
+  ]) {
+    assert.equal(matches(url), false, url);
+  }
+  assert.ok(matchesBookmarkHost('example.org:8443', 'example.org:8443/account'));
+  assert.ok(matchesBookmarkHost(new URL('https://例子.测试/').host, '例子.测试/登录'));
+});
+
+test('收藏网址规范化主机名、保留路径及参数，拒绝脚本、凭据与无效输入', () => {
+  assert.equal(normalizeBookmarkUrl('  Example.org  '), 'https://example.org/');
+  assert.equal(
+    normalizeBookmarkUrl('http://Example.org:8080/A?key=B#part'),
+    'http://example.org:8080/A?key=B#part',
+  );
+  assert.equal(normalizeBookmarkUrl('例子.测试'), 'https://xn--fsqu00a.xn--0zwm56d/');
+  for (const text of [
+    '',
+    '不是网址',
+    'javascript:alert(1)',
+    'file:///etc',
+    'data:text/plain,x',
+    'https://a:b@example.org',
+    '//example.org',
+    'mailto:x@example.org',
+  ]) {
+    assert.equal(normalizeBookmarkUrl(text), undefined, text);
+  }
+  assert.equal(
+    bookmarkIcon(new URL('https://example.org/path?key=private')),
+    'https://example.org/favicon.ico',
+  );
+  for (const url of [
+    'https://192.168.1.1',
+    'http://example.org',
+    'https://local.lan',
+    'https://localhost',
+  ])
+    assert.equal(bookmarkIcon(new URL(url)), undefined);
+});
+
+test('网址支持跨字段组合搜索，合并保留本机同 ID 或相同网址', () => {
+  const first = {
+    id: '1',
+    url: 'https://example.org/',
+    title: '课程',
+    notes: '周末练习',
+    category: '学习',
+    pinned: true,
+  };
+  const second = {
+    ...first,
+    id: '2',
+    url: 'https://example.org/docs',
+    title: '文档',
+    category: '工具',
+  };
+  assert.deepEqual(filterBookmarks([first, second], '学习', '课 周末 EXAMPLE'), [first]);
+  assert.deepEqual(filterBookmarks([first, second], '', '/docs'), [second]);
+  const chinese = { ...first, url: normalizeBookmarkUrl('example.org/阅读') };
+  assert.deepEqual(filterBookmarks([chinese], '', '阅读'), [chinese]);
+  const percent = { ...first, url: 'https://example.org/100%' };
+  assert.deepEqual(filterBookmarks([percent], '', '100%'), [percent]);
+  assert.deepEqual(
+    newBookmarks(
+      [first],
+      [{ ...first, id: '3' }, { ...first, url: 'https://example.net/' }, second],
+    ),
+    [second],
+  );
+});
+
+test('网址收藏随全量备份往返，区分旧备份与空收藏，拒绝重复或危险链接', async () => {
+  const link = {
+    id: 'one',
+    title: '工具',
+    category: '自定义',
+    url: 'https://example.org/',
+    notes: '说明',
+    pinned: true,
+  };
+  const header = {
+    ...oldBackup,
+    version: 5,
+    notes: [],
+    personal: { vault: null, preferences: {}, shopping: null, drafts: [] },
+  };
+  const withLinks = (bookmarks) => ({ ...header, personal: { ...header.personal, bookmarks } });
+  const file = await backupBlob(withLinks([link]), []);
+  assert.deepEqual(parseBackup(JSON.parse(await file.text())).personal.bookmarks, [link]);
+  assert.equal(parseBackup(header).personal.bookmarks, undefined);
+  assert.deepEqual(parseBackup(withLinks([])).personal.bookmarks, []);
+  for (const invalid of [
+    [link, link],
+    [link, { ...link, id: 'two', url: 'example.org' }],
+    [{ ...link, url: 'javascript:alert(1)' }],
+    [{ ...link, category: '全部' }],
+    [{ ...link, pinned: 1 }],
+    null,
+  ])
+    assert.throws(() => parseBackup(withLinks(invalid)), /网址/);
+});
 
 const { extractFiles, packVault, verifyVault, mergePreferences, draftAttachments } =
   await vite.ssrLoadModule('/src/storage/personalBackup.ts');

@@ -1,4 +1,5 @@
-import { Button, Checkbox, Group, PasswordInput, Stack, Text } from '@mantine/core';
+import { Button, Checkbox, Group, Radio, Stack, Text } from '@mantine/core';
+import { SecretInput } from '../components/SecretInput';
 import { Download, KeyRound, LockKeyhole, Settings, ShieldCheck, Upload } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -6,12 +7,22 @@ import { useBackLayer } from '../hooks/useBackLayer';
 import { advanceOnEnter, keepFormVisible } from '../hooks/useEditorKeyboard';
 import { VaultEntries } from '../components/VaultEntries';
 import { EditorFrame } from '../components/EditorSheet';
+import type { Bookmark } from '../bookmarks';
 import { localDateKey } from '../dueDates';
-import { readVault, watchVaultReset, writeVault } from '../storage/vault';
+import {
+  readVault,
+  readVaultSession,
+  rememberVaultKey,
+  setDeviceKey,
+  watchVaultEdits,
+  watchVaultReset,
+  writeVault,
+} from '../storage/vault';
 import { toast } from '../toast';
 import {
   createVault,
   readVaultBackup,
+  resumeVault,
   sealVault,
   unlockVault,
   VaultError,
@@ -20,9 +31,8 @@ import {
 
 interface Props {
   settings: boolean;
+  bookmark?: Bookmark;
 }
-
-const idleMs = 5 * 60 * 1000;
 
 export function VaultPage(props: Props) {
   const [generation, setGeneration] = useState(0);
@@ -35,36 +45,14 @@ export function VaultPage(props: Props) {
     window.scrollTo(0, 0);
   }
   useEffect(() => {
-    let timer: number;
-    let deadline = Date.now() + idleMs;
     const lock = () => {
-      window.clearTimeout(timer);
-      deadline = Date.now() + idleMs;
+      rememberVaultKey();
       flushSync(() => reset());
     };
-    const activity = () => {
-      if (Date.now() >= deadline) lock();
-      deadline = Date.now() + idleMs;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(lock, idleMs);
-    };
-    const visibility = () => {
-      if (document.hidden) lock();
-      else activity();
-    };
-    const events = ['pointerdown', 'keydown', 'input', 'wheel', 'touchmove'];
-    activity();
-    events.forEach((event) =>
-      window.addEventListener(event, activity, { capture: true, passive: true }),
-    );
-    document.addEventListener('visibilitychange', visibility);
     window.addEventListener('pagehide', lock);
     const stopWatching = watchVaultReset(lock);
     return () => {
       stopWatching();
-      clearTimeout(timer);
-      events.forEach((event) => window.removeEventListener(event, activity, true));
-      document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pagehide', lock);
     };
   }, []);
@@ -104,10 +92,11 @@ interface SessionProps extends Props {
   chooseFile: () => void;
 }
 
-function Session({ file, settings, lock, chooseFile }: SessionProps) {
+function Session({ file, settings, bookmark, lock, chooseFile }: SessionProps) {
   const [saved, setSaved] = useState<string | null>();
   const [backupFile, setBackupFile] = useState<string>();
   const [vault, setVault] = useState<Vault>();
+  const [automatic, setAutomatic] = useState(false);
   const [manage, setManage] = useState(settings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -121,10 +110,12 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
   useLayoutEffect(() => {
     alive.current = true;
     let cancelled = false;
-    Promise.all([readVault(), file ? readVaultBackup(file) : undefined])
-      .then(([value, contents]) => {
+    Promise.all([readVaultSession(!!file), file ? readVaultBackup(file) : undefined])
+      .then(([session, contents]) => {
         if (!cancelled) {
-          setSaved(value);
+          setSaved(session.saved);
+          setAutomatic(session.automatic);
+          setVault(session.vault);
           setBackupFile(contents);
         }
       })
@@ -142,6 +133,37 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
     setError('');
   }, [!!vault, manage]);
 
+  useEffect(() => {
+    if (!vault || !saved || busy) return;
+    let version = 0;
+    async function sync() {
+      const request = ++version;
+      try {
+        const latest = await readVault();
+        if (request !== version || latest === saved) return;
+        const updated = latest && (await resumeVault(latest, vault!.key));
+        if (request !== version) return;
+        if (!updated) {
+          rememberVaultKey();
+          lock();
+          return;
+        }
+        setSaved(latest);
+        setVault(updated);
+        setError('');
+      } catch {
+        if (request === version) setError('暂时无法同步密码本，请重新打开后核对。');
+      }
+    }
+    const stop = watchVaultEdits(sync);
+    // Also catch edits committed while this window was saving.
+    void sync();
+    return () => {
+      version++;
+      stop();
+    };
+  }, [saved, vault, busy]);
+
   async function run(task: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -158,8 +180,13 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
   async function save(next: Vault, message: string) {
     const encrypted = await sealVault(next);
     if (!alive.current || saved === undefined) return;
-    await writeVault(saved, encrypted, !vault || next.salt !== vault.salt);
+    const replacing = !vault || next.salt !== vault.salt;
+    await writeVault(saved, encrypted, replacing);
     if (!alive.current) return;
+    if (replacing) {
+      setAutomatic(false);
+      rememberVaultKey(next.key);
+    }
     setSaved(encrypted);
     setVault(next);
     toast(message);
@@ -183,7 +210,10 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
         }
         return;
       }
-      if (alive.current) setVault(opened);
+      if (alive.current) {
+        rememberVaultKey(opened.key);
+        setVault(opened);
+      }
     } else {
       await save(await createVault(newMaster(form)), '密码本已创建');
     }
@@ -207,17 +237,31 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
     <>
       {vault && (
         <div className="vault-heading">
-          <h1>{manage ? '密码本设置' : '密码本'}</h1>
+          <h1>{bookmark ? '网站账号' : manage ? '密码本设置' : '密码本'}</h1>
+          {!bookmark && (
+            <Button
+              variant="subtle"
+              disabled={busy}
+              onClick={() => setManage(!manage)}
+              leftSection={manage ? <KeyRound size={16} /> : <Settings size={16} />}
+            >
+              {manage ? '密码列表' : '安全设置'}
+            </Button>
+          )}
           <Button
-            variant="subtle"
+            variant="light"
+            leftSection={<LockKeyhole size={16} />}
             disabled={busy}
-            onClick={() => setManage(!manage)}
-            leftSection={manage ? <KeyRound size={16} /> : <Settings size={16} />}
+            onClick={() =>
+              void run(async () => {
+                if (automatic) await setDeviceKey(saved!, null);
+                if (!alive.current) return;
+                rememberVaultKey();
+                lock();
+              })
+            }
           >
-            {manage ? '密码列表' : '安全设置'}
-          </Button>
-          <Button variant="light" leftSection={<LockKeyhole size={16} />} onClick={lock}>
-            上锁
+            立即上锁
           </Button>
         </div>
       )}
@@ -239,6 +283,12 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
                 <LockKeyhole size={26} />
               </div>
               <h1>{file ? '恢复密码本' : saved ? '解锁密码本' : '创建密码本'}</h1>
+              {bookmark && !file && (
+                <Text size="sm" ta="center" c="dimmed">
+                  {saved ? '解锁后查找' : '创建后即可添加'} <bdi>{new URL(bookmark.url).host}</bdi>{' '}
+                  的账号
+                </Text>
+              )}
               {file ? (
                 <>
                   <Text size="sm">{file.name}</Text>
@@ -287,13 +337,25 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
         ) : manage ? (
           <VaultSettings
             saved={saved!}
+            automatic={automatic}
+            setAutomatic={async (next) => {
+              if (!alive.current) return;
+              await setDeviceKey(saved!, next ? vault.key : null);
+              if (!alive.current) return;
+              if (!next) rememberVaultKey(vault.key);
+              setAutomatic(next);
+              toast(next ? '本机已免解锁' : '下次打开应用需解锁一次');
+            }}
             error={error}
             busy={busy}
             clearError={() => setError('')}
             run={run}
             chooseFile={chooseFile}
             change={async (master) => {
-              await save(await createVault(master, vault.entries), '主密码已更新，请重新导出备份');
+              await save(
+                await createVault(master, vault.entries),
+                '主密码已更新，下次打开需解锁，请重新导出备份',
+              );
               setManage(false);
             }}
             remove={async () => {
@@ -308,6 +370,7 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
         ) : (
           <VaultEntries
             entries={vault.entries}
+            bookmark={bookmark}
             busy={busy}
             error={error}
             clearError={() => setError('')}
@@ -322,7 +385,9 @@ function Session({ file, settings, lock, chooseFile }: SessionProps) {
       </fieldset>
       <p className="vault-hint">
         <ShieldCheck size={16} />
-        离开此页、切到后台或闲置 5 分钟后自动上锁。未保存的内容会丢失。
+        {automatic
+          ? '本机已免解锁，任何能打开此应用的人都能查看密码。立即上锁会恢复每次打开时验证。'
+          : '每次打开应用只需解锁一次。切到后台仍保持解锁，刷新或重新打开后需再次解锁。'}
       </p>
     </>
   );
@@ -338,7 +403,7 @@ function newMaster(form: FormData) {
 }
 function Secret({ name, label }: { name: string; label: string }) {
   return (
-    <PasswordInput
+    <SecretInput
       required
       label={label}
       name={name}
@@ -371,6 +436,8 @@ function exportVault(saved: string) {
 
 function VaultSettings({
   saved,
+  automatic,
+  setAutomatic,
   busy,
   error,
   clearError,
@@ -380,6 +447,8 @@ function VaultSettings({
   chooseFile,
 }: {
   saved: string;
+  automatic: boolean;
+  setAutomatic: (next: boolean) => Promise<void>;
   busy: boolean;
   error: string;
   clearError: () => void;
@@ -388,13 +457,39 @@ function VaultSettings({
   remove: () => Promise<void>;
   chooseFile: () => void;
 }) {
-  const [mode, setMode] = useState<'change' | 'delete'>();
+  const [mode, setMode] = useState<'change' | 'delete' | 'automatic'>();
   function cancel() {
     clearError();
     setMode(undefined);
   }
   return (
     <Stack>
+      <div className="vault-card">
+        <h2>解锁方式</h2>
+        <Radio.Group
+          aria-label="解锁方式"
+          value={automatic ? 'automatic' : 'session'}
+          onChange={(mode) => {
+            if (mode === 'session') void run(() => setAutomatic(false));
+            else setMode('automatic');
+          }}
+        >
+          <Stack gap="md" mt="md">
+            <Radio value="session" label="每次打开应用解锁一次" disabled={busy} />
+            <Radio value="automatic" label="本机免解锁" disabled={busy} />
+          </Stack>
+        </Radio.Group>
+        <Text mt="sm" size="sm" c="dimmed">
+          {automatic
+            ? '此浏览器会记住解锁密钥。点「立即上锁」会同时关闭免解锁。'
+            : '密码本和网站账号共用一次解锁。切换页面或切到后台后回来，无需重复输入。'}
+        </Text>
+        {!mode && error && (
+          <Text mt="sm" role="alert" c="red" size="sm">
+            {error}
+          </Text>
+        )}
+      </div>
       <Button
         variant="default"
         leftSection={<KeyRound size={16} />}
@@ -424,7 +519,13 @@ function VaultSettings({
       </details>
       {mode && (
         <EditorFrame
-          title={mode === 'delete' ? '删除本机密码本' : '修改主密码'}
+          title={
+            mode === 'delete'
+              ? '删除本机密码本'
+              : mode === 'automatic'
+                ? '开启本机免解锁'
+                : '修改主密码'
+          }
           height={mode === 'delete' ? 'min(78dvh,360px)' : 'min(88dvh,540px)'}
           locked={busy}
           onClose={cancel}
@@ -439,16 +540,31 @@ function VaultSettings({
               void run(async () => {
                 await unlockVault(saved, value(form, 'master'));
                 if (mode === 'change') await change(newMaster(form));
-                else await remove();
+                else if (mode === 'automatic') {
+                  await setAutomatic(true);
+                  cancel();
+                } else await remove();
               });
             }}
           >
             <Stack className="editor-sheet__scroll" inert={busy}>
+              {mode === 'automatic' && (
+                <>
+                  <Text size="sm" fw={600}>
+                    任何能打开此应用的人都能查看和复制你的账号密码，包括重新打开应用后。
+                  </Text>
+                  <Text size="sm">
+                    此浏览器会保存解锁密钥。备份仍然加密，换设备、恢复或修改主密码时仍需主密码。请勿在共用设备上开启。
+                  </Text>
+                </>
+              )}
               <Secret name="master" label="当前主密码" />
               {mode === 'change' ? (
                 <NewMaster />
               ) : (
-                <Checkbox required label="永久删除本机密码本和所有密码记录，不进入回收站。" />
+                mode === 'delete' && (
+                  <Checkbox required label="永久删除本机密码本和所有密码记录，不进入回收站。" />
+                )
               )}
             </Stack>
             <Stack className="editor-sheet__footer" gap="xs">
@@ -458,7 +574,11 @@ function VaultSettings({
                 </Text>
               )}
               <Button type="submit" loading={busy} color={mode === 'delete' ? 'red' : undefined}>
-                {mode === 'delete' ? '确认永久删除' : '保存新主密码'}
+                {mode === 'delete'
+                  ? '确认永久删除'
+                  : mode === 'automatic'
+                    ? '确认开启免解锁'
+                    : '保存新主密码'}
               </Button>
             </Stack>
           </form>

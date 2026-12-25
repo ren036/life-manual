@@ -41,6 +41,7 @@ import { ProfilePage } from './pages/ProfilePage';
 import { RecordDetailPage } from './pages/RecordDetailPage';
 import { TasksPage } from './pages/TasksPage';
 import { VaultPage } from './pages/VaultPage';
+import { BookmarksPage } from './pages/BookmarksPage';
 import type { LibraryRecord, SearchFocus } from './library';
 import { relatedRecordKey } from './relatedRecords';
 import { onAppUpdateAvailable } from './serviceWorker';
@@ -93,8 +94,10 @@ export default function App() {
       ? 'documents'
       : 'recipes';
   const inVault = location.pathname === '/vault';
+  const documentTool = inVault || location.pathname === '/bookmarks';
   const vaultSettings = inVault && new URLSearchParams(location.search).has('settings');
-  const tab: AppTab = inVault
+  const bookmarkId = inVault && !vaultSettings ? location.state?.bookmarkId : undefined;
+  const tab: AppTab = documentTool
     ? vaultSettings
       ? 'profile'
       : 'documents'
@@ -131,7 +134,7 @@ export default function App() {
       return;
     }
     if (
-      (isDetail || inVault) &&
+      (isDetail || documentTool) &&
       location.state?.returnTo === tabPaths[next] &&
       !history.state?.lifeManualOverlay
     ) {
@@ -168,6 +171,9 @@ export default function App() {
       );
   };
   const data = useAppData();
+  const vaultBookmark = bookmarkId
+    ? data.bookmarks.find((item) => item.id === bookmarkId)
+    : undefined;
   const [today, setToday] = useState(() => localDateKey());
   useEffect(() => {
     const update = () => setToday(localDateKey());
@@ -297,7 +303,7 @@ export default function App() {
     }
   }
 
-  const recordData = { recipes, documents, notes };
+  const recordData = { recipes, documents, notes, bookmarkCount: data.bookmarks.length };
   const detailItem = detailMatch?.params.id
     ? (location.pathname.startsWith('/recipes/') ? recipes : documents).find(
         (item) =>
@@ -403,8 +409,21 @@ export default function App() {
   );
   const page = useRoutes([
     {
+      path: '/bookmarks',
+      element: <BookmarksPage items={data.bookmarks} epoch={data.epoch} refresh={data.refresh} />,
+    },
+    {
       path: '/vault',
-      element: <VaultPage key={location.key} settings={vaultSettings} />,
+      element:
+        bookmarkId && !vaultBookmark ? (
+          <Navigate to="/bookmarks" replace />
+        ) : (
+          <VaultPage
+            key={location.key + (vaultBookmark?.url ?? '')}
+            settings={vaultSettings}
+            bookmark={vaultBookmark}
+          />
+        ),
     },
     {
       path: '/',
@@ -500,7 +519,7 @@ export default function App() {
           backupOverdue={backupOverdue}
           onChange={setTab}
           onBack={
-            inVault
+            documentTool
               ? () => goBack(vaultSettings ? 'profile' : 'documents')
               : tab === 'tasks'
                 ? () => goBack('profile')

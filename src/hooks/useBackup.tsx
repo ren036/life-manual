@@ -12,8 +12,10 @@ import { modals } from '@mantine/modals';
 import { useEffect, useState } from 'react';
 import { isBackupOverdue } from '../dataSafety';
 import { localDateKey } from '../dueDates';
+import { newBookmarks } from '../bookmarks';
 import { clearAllData, exportBackup, importBackup, parseBackup } from '../storage/database';
 import { readSnapshot } from '../storage/database';
+import { watchVaultPresence } from '../storage/vault';
 import { prepareTrash, groups, previewMerge, type ImportOptions } from '../storage/backupPlan';
 import { ImportPreview } from '../components/ImportPreview';
 import { errorToast, toast } from '../toast';
@@ -32,7 +34,7 @@ function backupBaseline() {
 }
 
 export function useBackup(
-  { recipes, documents, tasks, notes, refresh }: AppStore,
+  { recipes, documents, tasks, notes, bookmarks, refresh }: AppStore,
   setTab: (tab: AppTab) => void,
   closePanel: () => void,
 ) {
@@ -68,7 +70,11 @@ export function useBackup(
     if (done === total || done % Math.max(1, Math.ceil(total / 100)) === 0)
       setActivity(verb + ' · ' + done + ' / ' + total);
   };
-  const hasData = recipes.length + documents.length + tasks.length + notes.length > 0;
+  const [hasVault, setHasVault] = useState(false);
+  useEffect(() => watchVaultPresence(setHasVault), []);
+  const hasData =
+    hasVault ||
+    recipes.length + documents.length + tasks.length + notes.length + bookmarks.length > 0;
   const [backupOverdue, setBackupOverdue] = useState(false);
   useEffect(() => {
     if (!hasData) {
@@ -127,7 +133,7 @@ export function useBackup(
       children: (
         <Stack gap="xs">
           <Text size="sm">
-            手册记录、附件、草稿、采购清单、回收站内容、拍照收藏和搜索历史都会被永久删除。独立密码本和内置图库会保留。
+            手册记录、网址收藏、附件、草稿、采购清单、回收站内容、拍照收藏和搜索历史都会被永久删除。独立密码本和内置图库会保留。
           </Text>
           <Text size="sm" c="red" fw={700}>
             此操作无法撤销，建议先做一次全量备份。
@@ -194,7 +200,9 @@ export function useBackup(
             const { backup: incoming, count } = prepareTrash(backup, now, !!options.renewExpired);
             const preview = previewMerge(snapshot.backup, incoming);
             const replace = options.mode === 'replace';
-            const total = groups.reduce((n, g) => n + incoming[g].length, 0);
+            const links = incoming.personal?.bookmarks ?? [];
+            const addedLinks = newBookmarks(snapshot.editors.bookmarks ?? [], links).length;
+            const total = groups.reduce((n, g) => n + incoming[g].length, links.length);
             if (replace && !total && count)
               throw new Error('备份中仅有过期记录，请先勾选保留过期记录');
             const warning = await importBackup(
@@ -227,7 +235,9 @@ export function useBackup(
               (key) => options.choices.get(key) ?? 'local',
             );
             const added =
-              preview.added + (replace ? 0 : choices.filter((v) => v === 'both').length);
+              preview.added +
+              addedLinks +
+              (replace ? 0 : choices.filter((v) => v === 'both').length);
             const changed = replace ? total - added : choices.filter((v) => v === 'backup').length;
             const skipped = total - added - changed + (options.renewExpired ? 0 : count);
             toast(

@@ -1,4 +1,5 @@
 import type { DraftAttachment } from '../types';
+import { parseBookmarks, type Bookmark } from '../bookmarks';
 import type { StoredDraft } from './revisions';
 import type { GroceryList } from '../shoppingList';
 import {
@@ -22,7 +23,7 @@ type Fields = {
   coverId?: string;
 };
 export type Draft = StoredDraft<Fields> & { key: string };
-export type EditorData = { drafts: Draft[]; shopping: GroceryList | null };
+export type EditorData = { drafts: Draft[]; shopping: GroceryList | null; bookmarks?: Bookmark[] };
 export type Preferences = Record<string, string[] | PlanItem[] | 'light' | 'dark' | 'auto'>;
 export interface PersonalBackup extends EditorData {
   preferences: Preferences;
@@ -217,6 +218,7 @@ export function parsePersonal(value: unknown): PersonalBackup {
   return {
     drafts: value.drafts,
     shopping: value.shopping,
+    ...(value.bookmarks === undefined ? {} : { bookmarks: parseBookmarks(value.bookmarks) }),
     preferences: value.preferences,
     vault,
   };

@@ -1,6 +1,7 @@
 .vault-link,
 .vault-row,
 .vault-heading,
+.vault-site,
 .vault-tools,
 .vault-field,
 .vault-hint {
@@ -45,7 +46,7 @@
   border-color: var(--app-accent);
 }
 @media (min-width: 1000px) {
-  .library-browser > .vault-link {
+  .library-browser > .document-tools {
     margin-top: 14px;
   }
 }
@@ -105,9 +106,24 @@
 .vault-heading {
   margin: 10px 0 20px;
   gap: 4px;
+  flex-wrap: wrap;
 }
 .vault-heading h1 {
   margin-right: auto;
+}
+.vault-site {
+  justify-content: space-between;
+  padding: 14px;
+}
+.vault-site bdi {
+  display: block;
+  font-size: 14px;
+  color: var(--app-muted);
+  margin-top: 3px;
+}
+.vault-site a {
+  flex-shrink: 0;
+  padding-inline: 12px;
 }
 .vault-heading button,
 .vault-tools button {
@@ -154,6 +170,10 @@
   width: 100%;
   cursor: pointer;
 }
+.vault-row.vault-card {
+  border: 1px solid var(--app-line);
+  border-radius: 14px;
+}
 .vault-row small,
 .vault-row strong {
   display: block;
@@ -189,5 +209,13 @@
   }
   .vault-link {
     padding: 9px 11px;
+  }
+}
+@media (max-width: 365px) {
+  .vault-heading button .mantine-Button-section {
+    display: none;
+  }
+  .vault-heading button {
+    padding-inline: 6px;
   }
 }

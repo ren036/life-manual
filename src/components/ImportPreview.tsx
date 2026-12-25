@@ -1,6 +1,8 @@
-import { Checkbox, NativeSelect, PasswordInput, Radio, Stack, Text } from '@mantine/core';
+import { Checkbox, NativeSelect, Radio, Stack, Text } from '@mantine/core';
+import { SecretInput } from './SecretInput';
 import { useState, useMemo, useRef } from 'react';
 import { unlockVault } from '../vault';
+import { newBookmarks } from '../bookmarks';
 import { favoritePhotoKey, photoPlanKey } from '../preferences';
 import type { EditorData } from '../storage/personalBackup';
 import {
@@ -60,6 +62,11 @@ export function ImportPreview({
   editors: EditorData;
 }) {
   const extra = source.personal;
+  const links = extra?.bookmarks;
+  const addedLinks = useMemo(
+    () => newBookmarks(editors.bookmarks ?? [], links ?? []).length,
+    [editors, links],
+  );
   const ciphertext = extra?.vault?.ciphertext;
   const [restore, setRestore] = useState(!!options.restoreVault);
   const currentPassword = useRef('');
@@ -108,6 +115,7 @@ export function ImportPreview({
         <Text size="sm" c="dimmed">
           {backup.recipes.length} 道菜谱、{backup.documents.length} 份资料、{backup.notes.length}{' '}
           条随记、{backup.tasks.length} 个待办、{backup.attachments.length} 个附件
+          {links && `、${links.length} 个网址`}
         </Text>
       </div>
       {extra ? (
@@ -126,14 +134,14 @@ export function ImportPreview({
               />
               {restore && localVault && (
                 <>
-                  <PasswordInput
+                  <SecretInput
                     label="本机主密码"
                     autoComplete="off"
                     onChange={(e) => {
                       currentPassword.current = e.currentTarget.value;
                     }}
                   />
-                  <PasswordInput
+                  <SecretInput
                     label="备份时的主密码"
                     autoComplete="off"
                     onChange={(e) => {
@@ -185,11 +193,22 @@ export function ImportPreview({
           <Radio value="replace" label="覆盖导入，替换全部记录和回收站" />
         </Stack>
       </Radio.Group>
+      {links === undefined && !!editors.bookmarks?.length && (
+        <Text size="xs" c="dimmed">
+          这份备份不含网址收藏，本机收藏将保留。
+        </Text>
+      )}
       {mode === 'merge' ? (
         <>
           <Text size="sm" fw={600} role="status">
-            新增 {added} 条 · 相同 {identical.size} 条 · 冲突 {conflicts.size} 条
+            新增 {added + addedLinks} 条 · 相同 {identical.size} 条 · 冲突 {conflicts.size} 条
           </Text>
+          {!!links?.length && (
+            <Text size="xs" c="dimmed">
+              网址新增 {addedLinks} 个，跳过 {links.length - addedLinks}{' '}
+              个重复项。同一条收藏或相同网址以本机为准。
+            </Text>
+          )}
           {!!conflicts.size && (
             <>
               <NativeSelect
@@ -249,6 +268,8 @@ export function ImportPreview({
         <>
           <Text size="sm" c="red" role="alert">
             本机记录和附件将被备份替换。
+            {links &&
+              `本机 ${editors.bookmarks?.length ?? 0} 个网址将替换为备份中的 ${links.length} 个。`}
             {extra
               ? '摄影收藏、想拍清单、历史记录和外观设置也会替换。未勾选保留的草稿和采购清单将以备份为准。'
               : '旧版备份不含草稿和采购清单，未勾选的内容会清除。'}

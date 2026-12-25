@@ -4,14 +4,16 @@ import { clearThumbnails } from '../thumbnails';
 import { planOrganization } from '../categories';
 import { useEffect, useState, useRef } from 'react';
 import { bulkUpdateItems, loadAppData } from '../storage/database';
+import type { Bookmark } from '../bookmarks';
 import { toast } from '../toast';
 import type { AddMode, AppData, TrashEntry, Recipe, DocumentItem, NoteEntry } from '../types';
 
-type Data = AppData & { trashItems: TrashEntry[]; epoch: string | null };
+type Data = AppData & { trashItems: TrashEntry[]; epoch: string | null; bookmarks: Bookmark[] };
 
 export function useAppData() {
   const [data, setData] = useState<Data>({
     epoch: null,
+    bookmarks: [],
     recipes: [],
     documents: [],
     tasks: [],

@@ -14,6 +14,8 @@ export interface Entry {
   password: string;
   url: string;
   notes: string;
+  // Explicit matches and exclusions belong inside the encrypted payload.
+  bookmarkLinks?: { id: string; host: string; linked: boolean }[];
 }
 export interface Vault {
   entries: Entry[];
@@ -114,6 +116,17 @@ function validEntries(entries: unknown): entries is Entry[] {
         ) &&
         e.id &&
         categories.includes(e.category) &&
+        (e.bookmarkLinks === undefined ||
+          (Array.isArray(e.bookmarkLinks) &&
+            e.bookmarkLinks.every(
+              (link: NonNullable<Entry['bookmarkLinks']>[number]) =>
+                link &&
+                typeof link.id === 'string' &&
+                link.id &&
+                typeof link.host === 'string' &&
+                link.host &&
+                typeof link.linked === 'boolean',
+            ))) &&
         e.name.trim() &&
         e.password,
     ) &&
@@ -144,14 +157,27 @@ export async function vaultChecksum(json: string) {
   return encode(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(json))));
 }
 
+async function decryptEntries(file: ReturnType<typeof unpack>, key: CryptoKey): Promise<Vault> {
+  const { salt, iv, data } = file;
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData }, key, data);
+  const entries: unknown = JSON.parse(new TextDecoder().decode(plain));
+  if (!validEntries(entries)) throw new Error();
+  return { key, salt: encode(salt), entries };
+}
+
+export async function resumeVault(json: string, key: CryptoKey): Promise<Vault | undefined> {
+  try {
+    return await decryptEntries(unpack(json), key);
+  } catch {
+    // An outdated or unavailable key falls back to the regular password prompt.
+    return undefined;
+  }
+}
+
 export async function unlockVault(json: string, master: string): Promise<Vault> {
   try {
-    const { salt, iv, data } = unpack(json);
-    const key = await derive(master, salt);
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData }, key, data);
-    const entries: unknown = JSON.parse(new TextDecoder().decode(plain));
-    if (!validEntries(entries)) throw new Error();
-    return { key, salt: encode(salt), entries };
+    const file = unpack(json);
+    return await decryptEntries(file, await derive(master, file.salt));
   } catch {
     throw new VaultError('主密码不正确，或密码本文件无效。');
   }

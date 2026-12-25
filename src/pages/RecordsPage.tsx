@@ -1,5 +1,5 @@
 import { DocumentFolders, useRecentDocuments } from '../components/DocumentCabinet';
-import { hasVault, watchVaultReset } from '../storage/vault';
+import { vaultStatus, watchVaultReset } from '../storage/vault';
 import { inCabinet } from '../documentCabinet';
 import { RecentSearches, useRecentSearches } from '../components/RecentSearches';
 import { useBackLayer } from '../hooks/useBackLayer';
@@ -22,6 +22,7 @@ import { ActionIcon, Button, TextInput } from '@mantine/core';
 import {
   CalendarClock,
   FolderPlus,
+  Globe,
   LockKeyhole,
   PenLine,
   ChevronRight,
@@ -84,7 +85,7 @@ const collections = {
 interface Props {
   onSaveIdea: SaveIdea;
   today: string;
-  data: Pick<AppData, 'recipes' | 'documents' | 'notes'>;
+  data: Pick<AppData, 'recipes' | 'documents' | 'notes'> & { bookmarkCount: number };
   onOpen: (record: LibraryRecord, search?: SearchFocus) => void;
   onAdd: (kind: Kind, category?: string) => void;
   onNewNote: (start: NoteStart) => void;
@@ -113,9 +114,9 @@ function VaultLink() {
   useEffect(() => {
     let active = true;
     const update = () =>
-      void hasVault()
-        .then((exists) => {
-          if (active) setStatus(exists ? '已锁定' : '创建密码本');
+      void vaultStatus()
+        .then((status) => {
+          if (active) setStatus(status);
         })
         .catch(() => {
           if (active) setStatus('暂不可用');
@@ -456,7 +457,23 @@ export function RecordsPage({
                 <span>筛选与排序</span>
               </button>
             </div>
-            {kind === 'document' && <VaultLink />}
+            {kind === 'document' && (
+              <div className="document-tools">
+                <Link
+                  className="vault-link"
+                  to="/bookmarks"
+                  state={{ returnTo: '/records?type=document' }}
+                >
+                  <Globe size={18} />
+                  <strong>网址收藏</strong>
+                  <span>
+                    {data.bookmarkCount ? `已收藏 ${data.bookmarkCount} 个` : '收藏常用网站'}
+                  </span>
+                  <ChevronRight size={16} />
+                </Link>
+                <VaultLink />
+              </div>
+            )}
             {kind === 'document' && (
               <DocumentFolders items={data.documents} active={active} onSelect={setFilter} />
             )}
